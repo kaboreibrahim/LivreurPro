@@ -60,7 +60,7 @@ class CustomForm(UserCreationForm):
             send_mail(
                 subject=subject,
                 message=plain_message,
-                from_email='kaboremessi@gmail.com',
+                from_email=None,  # → settings.DEFAULT_FROM_EMAIL (compte SMTP authentifié)
                 recipient_list=[user.email],
                 html_message=html_message,
                 fail_silently=False,

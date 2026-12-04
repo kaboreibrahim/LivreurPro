@@ -1,5 +1,5 @@
 {% extends 'base_gestionnaire.html' %}
-{% load static %}
+{% load static l10n %}
 
 {% block page_title %}Demande {{ demande.ref }} — Mon Livreur Pro{% endblock %}
 
@@ -480,13 +480,20 @@ body { background: var(--bg); }
         {% else %}<i class="bi bi-bicycle"></i> Classique{% endif %}
       </span>
       <span class="chip"><i class="bi bi-calendar3"></i> {{ demande.date_demande|date:"d/m/Y" }}</span>
+      {% if demande.numero_facture %}
+      <span class="chip"><i class="bi bi-patch-check-fill"></i> Facture {{ demande.numero_facture }}</span>
+      {% elif demande.numero_proforma %}
+      <span class="chip"><i class="bi bi-file-earmark-text"></i> Proforma {{ demande.numero_proforma }}</span>
+      {% endif %}
     </div>
   </div>
 
   <div class="det-header-actions">
+    {% if not demande.numero_facture %}
     <button class="h-btn h-btn-orange" data-bs-toggle="modal" data-bs-target="#modifierPrixModal">
       <i class="bi bi-currency-dollar"></i> Prix
     </button>
+    {% endif %}
     {% if not demande.coursier %}
     <button class="h-btn h-btn-ghost" data-bs-toggle="modal" data-bs-target="#assignerLivreurModal">
       <i class="bi bi-person-plus"></i> Assigner
@@ -840,6 +847,7 @@ body { background: var(--bg); }
       </div>
       <div class="dc-body">
         <div class="act-list">
+          {% if not demande.numero_facture %}
           <button class="act-btn" data-bs-toggle="modal" data-bs-target="#modifierPrixModal">
             <i class="bi bi-currency-dollar" style="color:var(--orange);"></i>
             <span>Définir / modifier le prix</span>
@@ -847,6 +855,7 @@ body { background: var(--bg); }
             <span style="margin-left:auto;font-size:.78rem;color:var(--t3);">{{ demande.cout_livraison|floatformat:0 }} FCFA</span>
             {% endif %}
           </button>
+          {% endif %}
 
           {% if not demande.coursier %}
           <button class="act-btn" data-bs-toggle="modal" data-bs-target="#assignerLivreurModal">
@@ -884,18 +893,38 @@ body { background: var(--bg); }
           </a>
           {% endif %}
 
-          {% if demande.cout_livraison %}
-            {% if demande.numero_facture %}
-            <a href="{% url 'Gestionnaire:facture_pdf' demande.pk %}" target="_blank" class="act-btn">
-              <i class="bi bi-receipt" style="color:#000080;"></i>
-              <span>Imprimer la facture ({{ demande.numero_facture }})</span>
+          {# ── Facturation : proforma (modifiable) → facture définitive (figée) ── #}
+          {% if demande.numero_facture %}
+            <div class="act-divider"></div>
+            <a href="{% url 'Gestionnaire:facture_pdf' demande.pk %}" target="_blank" class="act-btn act-success"
+               data-print-facture="{{ demande.numero_facture }}">
+              <i class="bi bi-patch-check-fill"></i>
+              <span>Imprimer la facture définitive ({{ demande.numero_facture }})</span>
             </a>
-            {% else %}
-            <button type="button" class="act-btn" data-bs-toggle="modal" data-bs-target="#genererFactureModal">
-              <i class="bi bi-receipt" style="color:#000080;"></i>
-              <span>Générer la facture</span>
+          {% elif demande.numero_proforma %}
+            <div class="act-divider"></div>
+            <a href="{% url 'Gestionnaire:facture_pdf' demande.pk %}" target="_blank" class="act-btn">
+              <i class="bi bi-file-earmark-text" style="color:#000080;"></i>
+              <span>Imprimer la proforma ({{ demande.numero_proforma }})</span>
+            </a>
+            <button type="button" class="act-btn" data-bs-toggle="modal" data-bs-target="#modifierProformaModal">
+              <i class="bi bi-pencil-square" style="color:var(--orange);"></i>
+              <span>Modifier la proforma</span>
             </button>
-            {% endif %}
+            <form method="post" action="{% url 'Gestionnaire:valider_facture' demande.pk %}" style="margin:0;"
+                  onsubmit="return confirm('Valider cette proforma ?\n\nElle deviendra une facture définitive numérotée et ne pourra plus être modifiée.');">
+              {% csrf_token %}
+              <button type="submit" class="act-btn act-success">
+                <i class="bi bi-patch-check"></i>
+                <span>Valider → facture définitive</span>
+              </button>
+            </form>
+          {% elif demande.cout_livraison %}
+            <div class="act-divider"></div>
+            <button type="button" class="act-btn" data-bs-toggle="modal" data-bs-target="#creerProformaModal">
+              <i class="bi bi-receipt" style="color:#000080;"></i>
+              <span>Créer la facture (proforma)</span>
+            </button>
           {% endif %}
         </div>
       </div>
@@ -980,7 +1009,7 @@ body { background: var(--bg); }
             <div class="input-group">
               <span class="input-group-text"><i class="bi bi-cash-coin"></i></span>
               <input type="number" class="form-control" name="prix"
-                     value="{{ demande.cout_livraison|default:'' }}"
+                     value="{% if demande.cout_livraison is not None %}{{ demande.cout_livraison|unlocalize }}{% endif %}"
                      min="0" step="0.01" required
                      placeholder="Montant en FCFA">
             </div>
@@ -1040,37 +1069,93 @@ body { background: var(--bg); }
 {# ── Modal : Assigner livreur ── #}
 {% include 'Gestionnaire/modals/assigner_livreur_modal.html' with demande_id=demande.id %}
 
-{# ── Modal : Générer la facture (1ère génération uniquement — désignation à figer) ── #}
-<div class="modal fade" id="genererFactureModal" tabindex="-1" aria-hidden="true">
+{% if not demande.numero_facture %}
+{% if demande.numero_proforma %}
+{# ── Modal : Modifier la proforma (désignation + montant, avant validation) ── #}
+<div class="modal fade" id="modifierProformaModal" tabindex="-1" aria-hidden="true">
   <div class="modal-dialog">
     <div class="modal-content">
       <div class="modal-header modal-header-navy">
-        <h5 class="modal-title"><i class="bi bi-receipt me-2"></i>Générer la facture</h5>
+        <h5 class="modal-title"><i class="bi bi-pencil-square me-2"></i>Modifier la proforma {{ demande.numero_proforma }}</h5>
         <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
       </div>
-      <form method="post" action="{% url 'Gestionnaire:generer_facture' demande.pk %}" target="_blank">
+      <form method="post" action="{% url 'Gestionnaire:modifier_proforma' demande.pk %}">
         {% csrf_token %}
         <div class="modal-body">
           <div class="mb-3">
             <label class="form-label fw-bold">Désignation du colis</label>
-            <textarea class="form-control" name="designation" rows="3" required
-                      placeholder="Décrivez le colis facturé...">{{ demande.description_colis }}</textarea>
+            <textarea class="form-control" name="designation" rows="3" maxlength="255" required
+                      placeholder="Décrivez le colis facturé...">{{ demande.designation_facture|default:'' }}</textarea>
+          </div>
+          <div class="mb-3">
+            <label class="form-label fw-bold">Date de facturation</label>
+            <input type="date" class="form-control" name="date_facturation" required
+                   value="{{ demande.date_proforma|date:'Y-m-d' }}" max="{% now 'Y-m-d' %}">
+            <div class="form-text">La facture définitive conservera cette date.</div>
+          </div>
+          <div class="mb-3">
+            <label class="form-label fw-bold">Montant (FCFA)</label>
+            <div class="input-group">
+              <span class="input-group-text"><i class="bi bi-cash-coin"></i></span>
+              <input type="number" class="form-control" name="montant"
+                     value="{% if demande.cout_livraison is not None %}{{ demande.cout_livraison|unlocalize }}{% endif %}"
+                     min="0" step="0.01" required>
+            </div>
             <div class="form-text">
-              Cette désignation apparaîtra sur la facture et sera définitive, au même titre
-              que le numéro de facture : elle ne pourra plus être modifiée une fois la facture générée.
+              Modifie aussi le prix de la livraison, sans changer son statut.
             </div>
           </div>
         </div>
         <div class="modal-footer">
           <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Annuler</button>
           <button type="submit" class="btn btn-primary">
-            <i class="bi bi-check-circle me-1"></i>Générer la facture
+            <i class="bi bi-check-circle me-1"></i>Enregistrer
           </button>
         </div>
       </form>
     </div>
   </div>
 </div>
+{% else %}
+{# ── Modal : Créer la facture → proforma (modifiable jusqu'à validation) ── #}
+<div class="modal fade" id="creerProformaModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header modal-header-navy">
+        <h5 class="modal-title"><i class="bi bi-receipt me-2"></i>Créer la facture (proforma)</h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <form method="post" action="{% url 'Gestionnaire:creer_proforma' demande.pk %}">
+        {% csrf_token %}
+        <div class="modal-body">
+          <div class="mb-3">
+            <label class="form-label fw-bold">Désignation du colis</label>
+            <textarea class="form-control" name="designation" rows="3" maxlength="255" required
+                      placeholder="Décrivez le colis facturé...">{{ demande.description_colis|truncatechars:255 }}</textarea>
+          </div>
+          <div class="mb-3">
+            <label class="form-label fw-bold">Date de facturation</label>
+            <input type="date" class="form-control" name="date_facturation" required
+                   value="{% now 'Y-m-d' %}" max="{% now 'Y-m-d' %}">
+          </div>
+          <div class="form-text">
+            La facture est d'abord créée en <strong>proforma</strong> : vous pourrez encore modifier
+            la désignation, le montant et la date. Une fois <strong>validée</strong>, elle devient une facture
+            définitive numérotée, qui garde cette date et ne peut plus être modifiée.
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Annuler</button>
+          <button type="submit" class="btn btn-primary">
+            <i class="bi bi-check-circle me-1"></i>Créer la proforma
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endif %}
+{% endif %}
 
 {% endblock %}
 

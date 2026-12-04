@@ -295,92 +295,11 @@
         }
     </style>
 
-    <!-- ══ MLP Loader Styles ══ -->
-    <style>
-        #mlp-loader {
-            position: fixed;
-            inset: 0;
-            z-index: 999999;
-            background: linear-gradient(135deg, #000080 0%, #00006a 55%, #000050 100%);
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            transition: opacity .4s ease, visibility .4s ease;
-        }
-        #mlp-loader.mlp-out {
-            opacity: 0;
-            visibility: hidden;
-            pointer-events: none;
-        }
-        .mlp-brand {
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            gap: .7rem;
-        }
-        .mlp-logo-img {
-            width: 60px; height: 60px;
-            object-fit: contain;
-            filter: drop-shadow(0 2px 8px rgba(255,107,0,.5));
-            animation: mlpPulse 1s ease-in-out infinite alternate;
-        }
-        @keyframes mlpPulse {
-            from { transform: scale(1);   opacity: .85; }
-            to   { transform: scale(1.1); opacity: 1;   }
-        }
-        .mlp-brand-name {
-            font-family: 'Poppins', sans-serif;
-            font-size: clamp(1.5rem, 5vw, 2rem);
-            font-weight: 800;
-            color: #fff;
-            letter-spacing: .5px;
-            line-height: 1;
-        }
-        .mlp-brand-name em {
-            font-style: normal;
-            color: #FF6B00;
-        }
-        .mlp-prog-wrap {
-            width: min(280px, 80vw);
-            height: 4px;
-            background: rgba(255,255,255,.12);
-            border-radius: 4px;
-            overflow: hidden;
-            margin-top: .5rem;
-        }
-        .mlp-prog-bar {
-            height: 100%;
-            width: 0%;
-            background: linear-gradient(90deg, #FF6B00, #ffb347);
-            border-radius: 4px;
-            animation: mlpProgress 2s ease-out forwards;
-        }
-        @keyframes mlpProgress {
-            0%   { width: 0%; }
-            60%  { width: 70%; }
-            100% { width: 100%; }
-        }
-    </style>
 </head>
 
 <body>
 
-    <!-- ══ MLP Page Loader ══ -->
-    {% comment %} <div id="mlp-loader" role="status" aria-label="Chargement…">
-        <div class="mlp-brand">
-            <img src="{% static 'site/img/logo.png' %}" alt="" class="mlp-logo-img" onerror="this.style.display='none'">
-            <p class="mlp-brand-name">Mon <em>Livreur</em> Pro</p>
-            <div class="mlp-prog-wrap"><div class="mlp-prog-bar"></div></div>
-        </div>
-    </div>
-
-    <!-- Loading Spinner (optional) --> {% endcomment %}
-    {% comment %} <div id="spinner" class="show bg-white position-fixed translate-middle w-100 vh-100 top-50 start-50 d-flex align-items-center justify-content-center" style="z-index: 9999;">
-        <div class="spinner-border text-primary" style="width: 3rem; height: 3rem;" role="status">
-            <span class="visually-hidden">Chargement...</span>
-        </div>
-    </div> {% endcomment %}
+    {% include "layouts/_skeleton.html" with variant="site" %}
 
     <!-- Navigation Start -->
     <nav class="navbar navbar-expand-lg navbar-dark sticky-top" style="background: var(--primary-gradient); backdrop-filter: blur(10px);">
@@ -585,36 +504,6 @@
         // WOW.js initialized in main.js (éviter double init)
     </script>
 
-    <!-- ══ MLP Loader Logic — 2 secondes fixes ══ -->
-    <script>
-    (function () {
-        var loader = document.getElementById('mlp-loader');
-        if (!loader) return;
-
-        function hideLoader() {
-            loader.classList.add('mlp-out');
-            setTimeout(function () { loader.style.display = 'none'; }, 400);
-        }
-
-        // Masquer après 2 secondes exactement
-        setTimeout(hideLoader, 2000);
-
-        // Anti double-soumission sur les formulaires
-        document.addEventListener('DOMContentLoaded', function () {
-            document.querySelectorAll('form').forEach(function (form) {
-                if (form.dataset.noLoader !== undefined) return;
-                form.addEventListener('submit', function () {
-                    form.querySelectorAll('[type="submit"], button:not([type]), .btn-submit')
-                        .forEach(function (btn) {
-                            btn.disabled = true;
-                            btn.style.opacity = '0.65';
-                            btn.style.cursor  = 'not-allowed';
-                        });
-                });
-            });
-        });
-    })();
-    </script>
     {% include "pwa/_install_banner.html" %}
     <script src="{% static 'js/pwa.js' %}" defer></script>
 </body>

@@ -200,15 +200,20 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 
 
-# Configuration SMTP pour l'envoi d'emails
+# Configuration SMTP pour l'envoi d'emails — serveur mail du domaine (cPanel),
+# SSL/TLS implicite sur le port 465. Pour un serveur en STARTTLS (port 587),
+# mettre EMAIL_USE_SSL=False et EMAIL_USE_TLS=True (jamais les deux à True).
 EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'
-EMAIL_HOST = 'smtp.gmail.com'
-EMAIL_PORT = 587
-EMAIL_USE_TLS = True
+EMAIL_HOST          = os.environ.get('EMAIL_HOST', 'mail.mon-livreur-pro.com')
+EMAIL_PORT          = int(os.environ.get('EMAIL_PORT', 465))
+EMAIL_USE_SSL       = os.environ.get('EMAIL_USE_SSL', 'True') == 'True'
+EMAIL_USE_TLS       = os.environ.get('EMAIL_USE_TLS', 'False') == 'True'
+EMAIL_TIMEOUT       = 20
 EMAIL_HOST_USER     = os.environ.get('EMAIL_HOST_USER', '')
 EMAIL_HOST_PASSWORD = os.environ.get('EMAIL_HOST_PASSWORD', '')
-DEFAULT_FROM_EMAIL  = os.environ.get('EMAIL_HOST_USER', '')
-SERVER_EMAIL        = os.environ.get('EMAIL_HOST_USER', '')
+# L'expéditeur doit être le compte authentifié, sinon le serveur rejette l'envoi
+DEFAULT_FROM_EMAIL  = f"Mon Livreur Pro <{EMAIL_HOST_USER}>" if EMAIL_HOST_USER else ''
+SERVER_EMAIL        = EMAIL_HOST_USER
 
 MESSAGE_TAGS = {
     messages.DEBUG: 'alert-secondary',

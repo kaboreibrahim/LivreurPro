@@ -5,6 +5,7 @@ import uuid
 from safedelete.models import SafeDeleteModel
 from django.core.validators import MinValueValidator
 from Auth.models import CustomUser
+from Demande.models import FacturableMixin
  # Modèle de gestionnaire
 class Gestionnaire(SafeDeleteModel,LifecycleModel):
     id=models.UUIDField("ID",primary_key=True,default=uuid.uuid4,editable=False)
@@ -14,10 +15,11 @@ class Gestionnaire(SafeDeleteModel,LifecycleModel):
         return self.user.username
 
 
-class LivraisonManuelle(SafeDeleteModel, LifecycleModel):
+class LivraisonManuelle(FacturableMixin, SafeDeleteModel, LifecycleModel):
     """Registre des livraisons de clients récurrents/B2B suivies hors du workflow
     DCL (pas de compte client, pas de statut livreur/GPS) — anciennement tenu
-    dans un tableur externe. Facturable indépendamment, une ligne = une facture.
+    dans un tableur externe. Facturable indépendamment, une ligne = une facture :
+    proforma à la création (modifiable), facture définitive à la validation (figée).
     """
     id = models.UUIDField("ID", primary_key=True, default=uuid.uuid4, editable=False)
 
@@ -39,8 +41,10 @@ class LivraisonManuelle(SafeDeleteModel, LifecycleModel):
     )
     date_creation = models.DateTimeField(default=timezone.now, editable=False)
 
-    # Facturation définitive — même schéma que DCL, séquence partagée
-    # (voir Demande.models.assign_numero_facture)
+    # Facturation — même cycle que DCL (voir Demande.models.FacturableMixin) :
+    # proforma modifiable puis facture définitive, séquences partagées avec DCL
+    numero_proforma = models.CharField(max_length=30, unique=True, null=True, blank=True, verbose_name="Numéro de proforma")
+    date_proforma = models.DateTimeField(null=True, blank=True, verbose_name="Date de la proforma")
     numero_facture = models.CharField(max_length=30, unique=True, null=True, blank=True, verbose_name="Numéro de facture")
     date_facture = models.DateTimeField(null=True, blank=True, verbose_name="Date de facturation")
 
@@ -55,6 +59,15 @@ class LivraisonManuelle(SafeDeleteModel, LifecycleModel):
     def get_designation_facture(self):
         return f"{self.nature_colis} — {self.lieu_depart} → {self.lieu_arrivee}"
 
-    def get_or_create_numero_facture(self):
-        from Demande.models import assign_numero_facture
-        return assign_numero_facture(self)
+    def sync_date_facturation(self):
+        """Date de facturation = la « Date » saisie sur la ligne du registre.
+        Recopiée dans date_proforma tant que la facture n'est pas validée (la
+        facture définitive conserve ensuite la date de sa proforma)."""
+        from Demande.models import date_de_facturation
+        if self.numero_facture or not self.date_livraison:
+            return
+        if self.date_proforma and timezone.localtime(self.date_proforma).date() == self.date_livraison:
+            return
+        self.date_proforma = date_de_facturation(self.date_livraison)
+        if self.pk:
+            type(self).objects.filter(pk=self.pk).update(date_proforma=self.date_proforma)

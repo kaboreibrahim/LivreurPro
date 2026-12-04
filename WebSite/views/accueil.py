@@ -49,11 +49,14 @@ def contact(request):
             try:
                 connection = get_connection()
                 connection.open()
+                # Expéditeur = notre compte SMTP (le serveur refuse d'envoyer au nom
+                # d'une adresse externe) ; « Répondre » renvoie vers le visiteur.
                 email_message = EmailMessage(
                     email_subject,
                     email_body_html,
-                    email,
-                    ['ibrahimkabore025@gmail.com', ],
+                    settings.DEFAULT_FROM_EMAIL,
+                    ['infos@mon-livreur-pro.com'],
+                    reply_to=[email],
                     connection=connection,
                 )
                 email_message.content_subtype = 'html'

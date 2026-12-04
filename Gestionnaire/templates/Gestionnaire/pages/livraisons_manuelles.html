@@ -1,5 +1,5 @@
 {% extends 'base_gestionnaire.html' %}
-{% load static %}
+{% load static l10n %}
 
 {% block page_title %}Livraisons manuelles — Mon Livreur Pro{% endblock %}
 
@@ -125,6 +125,8 @@ body { background: var(--bg); }
 .btn-icon.danger:hover { border-color: #ef4444; color: #ef4444; background: #fee2e2; }
 .btn-icon.facture { border-color: var(--orange); color: var(--orange); }
 .btn-icon.facture:hover { background: #fff3e0; }
+.btn-icon.valider { border-color: #10b981; color: #059669; }
+.btn-icon.valider:hover { background: #d1fae5; border-color: #059669; color: #065f46; }
 
 .empty-state { text-align: center; padding: 3.5rem 1.5rem; }
 .empty-state i { font-size: 2.5rem; color: var(--text-3); margin-bottom: .75rem; display: block; }
@@ -176,12 +178,12 @@ body { background: var(--bg); }
         <div class="stat-card" style="--accent:#10b981;">
             <div class="stat-icon" style="--accent:#10b981;"><i class="bi bi-receipt"></i></div>
             <div class="stat-val">{{ facturees }}</div>
-            <div class="stat-label">Facturées</div>
+            <div class="stat-label">Factures définitives</div>
         </div>
         <div class="stat-card" style="--accent:#FF6B00;">
-            <div class="stat-icon" style="--accent:#FF6B00;"><i class="bi bi-clock-history"></i></div>
+            <div class="stat-icon" style="--accent:#FF6B00;"><i class="bi bi-file-earmark-text"></i></div>
             <div class="stat-val">{{ non_facturees }}</div>
-            <div class="stat-label">Non facturées</div>
+            <div class="stat-label">Proformas à valider</div>
         </div>
     </div>
 
@@ -199,10 +201,10 @@ body { background: var(--bg); }
                         <i class="bi bi-list-ul"></i> Toutes
                     </button>
                     <button type="button" class="chip {% if selected_facture == 'non' %}active{% endif %}" onclick="setFacture('non')">
-                        <i class="bi bi-clock-history"></i> Non facturées
+                        <i class="bi bi-file-earmark-text"></i> Proformas
                     </button>
                     <button type="button" class="chip {% if selected_facture == 'oui' %}active{% endif %}" onclick="setFacture('oui')">
-                        <i class="bi bi-receipt"></i> Facturées
+                        <i class="bi bi-receipt"></i> Définitives
                     </button>
                 </div>
             </div>
@@ -252,20 +254,28 @@ body { background: var(--bg); }
                     <td class="montant-cell">{{ l.montant|floatformat:0 }} FCFA</td>
                     <td>
                         {% if l.numero_facture %}
-                        <span class="badge-facturee"><i class="bi bi-check-circle-fill"></i> {{ l.numero_facture }}</span>
+                        <span class="badge-facturee" title="Facture définitive"><i class="bi bi-patch-check-fill"></i> {{ l.numero_facture }}</span>
                         {% else %}
-                        <span class="badge-non-facturee"><i class="bi bi-clock-history"></i> Non facturée</span>
+                        <span class="badge-non-facturee" title="Proforma — modifiable jusqu'à validation"><i class="bi bi-file-earmark-text"></i> Proforma{% if l.numero_proforma %} {{ l.numero_proforma }}{% endif %}</span>
                         {% endif %}
                     </td>
                     <td>
                         <div class="actions-cell">
                             <a href="{% url 'Gestionnaire:facture_livraison_manuelle_pdf' l.pk %}" target="_blank"
-                               class="btn-icon facture" title="{% if l.numero_facture %}Imprimer la facture{% else %}Générer la facture{% endif %}">
+                               class="btn-icon facture" title="{% if l.numero_facture %}Imprimer la facture définitive{% else %}Imprimer la proforma{% endif %}"
+                               {% if l.numero_facture %}data-print-facture="{{ l.numero_facture }}"{% endif %}>
                                 <i class="bi bi-receipt"></i>
                             </a>
                             {% if not l.numero_facture %}
+                            <form method="post" action="{% url 'Gestionnaire:valider_facture_livraison_manuelle' l.pk %}" style="display:inline;"
+                                  onsubmit="return confirm('Valider cette proforma ?\n\nElle deviendra une facture définitive numérotée : la livraison ne pourra plus être modifiée ni supprimée.');">
+                                {% csrf_token %}
+                                <button type="submit" class="btn-icon valider" title="Valider → facture définitive">
+                                    <i class="bi bi-patch-check"></i>
+                                </button>
+                            </form>
                             <button type="button" class="btn-icon" title="Modifier"
-                                    onclick="openEditModal('{{ l.pk }}', '{{ l.date_livraison|date:'Y-m-d' }}', '{{ l.client_nom|escapejs }}', '{{ l.client_telephone|default:''|escapejs }}', '{{ l.nature_colis|escapejs }}', '{{ l.lieu_depart|escapejs }}', '{{ l.lieu_arrivee|escapejs }}', '{{ l.observations|default:''|escapejs }}', '{{ l.montant }}')">
+                                    onclick="openEditModal('{{ l.pk }}', '{{ l.date_livraison|date:'Y-m-d' }}', '{{ l.client_nom|escapejs }}', '{{ l.client_telephone|default:''|escapejs }}', '{{ l.nature_colis|escapejs }}', '{{ l.lieu_depart|escapejs }}', '{{ l.lieu_arrivee|escapejs }}', '{{ l.observations|default:''|escapejs }}', '{{ l.montant|unlocalize }}')">
                                 <i class="bi bi-pencil"></i>
                             </button>
                             <form method="post" action="{% url 'Gestionnaire:supprimer_livraison_manuelle' l.pk %}" style="display:inline;"
@@ -336,7 +346,7 @@ body { background: var(--bg); }
         <div class="modal-body">
           <div class="row g-3">
             <div class="col-md-6">
-              <label class="form-label fw-bold">Date</label>
+              <label class="form-label fw-bold">Date <small class="text-muted fw-normal">(date de la facture)</small></label>
               <input type="date" class="form-control" name="date_livraison" required>
             </div>
             <div class="col-md-6">
@@ -391,7 +401,7 @@ body { background: var(--bg); }
         <div class="modal-body">
           <div class="row g-3">
             <div class="col-md-6">
-              <label class="form-label fw-bold">Date</label>
+              <label class="form-label fw-bold">Date <small class="text-muted fw-normal">(date de la facture)</small></label>
               <input type="date" class="form-control" name="date_livraison" id="editDate" required>
             </div>
             <div class="col-md-6">

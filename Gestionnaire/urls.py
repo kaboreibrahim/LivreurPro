@@ -4,7 +4,10 @@ from django.contrib.auth import views as auth_views
 from Gestionnaire.views import *
 from Gestionnaire.views.assigner import assigner_livreur_modal, assigner_livreur
 from Gestionnaire.views.pdf import recu_pdf_gestionnaire
-from Gestionnaire.views.facture import facture_pdf, generer_facture, facture_livraison_manuelle_pdf
+from Gestionnaire.views.facture import (
+    facture_pdf, creer_proforma, modifier_proforma, valider_facture,
+    facture_livraison_manuelle_pdf, valider_facture_livraison_manuelle,
+)
 from Gestionnaire.views.livraison_manuelle import (
     LivraisonManuelleListView, creer_livraison_manuelle,
     modifier_livraison_manuelle, supprimer_livraison_manuelle,
@@ -26,8 +29,11 @@ urlpatterns = [
     # Changement de statut
     path('demandes/<uuid:pk>/statut/<str:nouveau_statut>/', changer_statut, name='changer_statut'),
     path('demandes/<uuid:pk>/recu-pdf/', recu_pdf_gestionnaire, name='recu_pdf'),
+    # Facturation : proforma (modifiable) → facture définitive (figée)
     path('demandes/<uuid:pk>/facture-pdf/', facture_pdf, name='facture_pdf'),
-    path('demandes/<uuid:pk>/generer-facture/', generer_facture, name='generer_facture'),
+    path('demandes/<uuid:pk>/facture/creer-proforma/', creer_proforma, name='creer_proforma'),
+    path('demandes/<uuid:pk>/facture/modifier-proforma/', modifier_proforma, name='modifier_proforma'),
+    path('demandes/<uuid:pk>/facture/valider/', valider_facture, name='valider_facture'),
 
     # localisatoion des livreurs
     path('api/livreur-positions/', get_livreur_positions, name='get_livreur_positions'),
@@ -44,6 +50,7 @@ urlpatterns = [
     path('livraisons-manuelles/<uuid:pk>/modifier/', modifier_livraison_manuelle, name='modifier_livraison_manuelle'),
     path('livraisons-manuelles/<uuid:pk>/supprimer/', supprimer_livraison_manuelle, name='supprimer_livraison_manuelle'),
     path('livraisons-manuelles/<uuid:pk>/facture-pdf/', facture_livraison_manuelle_pdf, name='facture_livraison_manuelle_pdf'),
+    path('livraisons-manuelles/<uuid:pk>/facture/valider/', valider_facture_livraison_manuelle, name='valider_facture_livraison_manuelle'),
 
 
     # Redirection de l'URL racine vers le tableau de bord

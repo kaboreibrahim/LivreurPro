@@ -1,0 +1,295 @@
+{% comment %}
+  Animation d'impression d'une facture définitive.
+
+  S'active sur tout lien portant l'attribut data-print-facture="<numéro>" :
+    <a href="{% url '...facture_pdf' pk %}" target="_blank" data-print-facture="{{ numero_facture }}">…</a>
+
+  Une imprimante sort la facture, le tampon « DÉFINITIVE » est apposé, puis le
+  PDF s'ouvre dans un nouvel onglet. Si le navigateur bloque l'ouverture
+  automatique (Safari/iOS notamment), un bouton « Ouvrir la facture » prend le
+  relais. Désactivée si l'utilisateur a demandé à réduire les animations : le
+  lien s'ouvre alors normalement.
+{% endcomment %}
+<style>
+    #mlp-print {
+        position: fixed;
+        inset: 0;
+        z-index: 1080;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 1rem;
+        background: rgba(0, 0, 48, .55);
+        -webkit-backdrop-filter: blur(4px);
+        backdrop-filter: blur(4px);
+        opacity: 0;
+        visibility: hidden;
+        transition: opacity .25s ease, visibility .25s ease;
+    }
+    #mlp-print.is-open { opacity: 1; visibility: visible; }
+    #mlp-print, #mlp-print *, #mlp-print *::before, #mlp-print *::after { box-sizing: border-box; }
+
+    .pr-card {
+        position: relative;
+        width: min(390px, 100%);
+        background: #fff;
+        border-radius: 22px;
+        padding: 1.6rem 1.5rem 1.4rem;
+        text-align: center;
+        box-shadow: 0 24px 60px rgba(0, 0, 60, .35);
+        transform: translateY(14px) scale(.97);
+        transition: transform .3s cubic-bezier(.2, .8, .2, 1);
+    }
+    #mlp-print.is-open .pr-card { transform: none; }
+    #mlp-print.is-playing .pr-card { animation: prThump .28s ease 2.05s; }
+    .pr-close {
+        position: absolute; top: .55rem; right: .7rem;
+        width: 32px; height: 32px; border: none; border-radius: 50%;
+        background: transparent; color: #94a3b8; font-size: 1.25rem; line-height: 1;
+        cursor: pointer;
+    }
+    .pr-close:hover { background: #f1f5f9; color: #475569; }
+
+    /* ── Imprimante ───────────────────────────────────────────── */
+    .pr-stage { position: relative; width: 220px; height: 252px; margin: .2rem auto 1rem; }
+    .pr-tray {
+        position: absolute; top: 0; left: 46px;
+        width: 128px; height: 34px;
+        background: #fff; border: 2px solid #CBD5E1; border-bottom: none;
+        border-radius: 6px 6px 0 0;
+    }
+    .pr-tray::before, .pr-tray::after {
+        content: ''; position: absolute; left: 14px; right: 14px; height: 3px;
+        background: #E2E8F0; border-radius: 2px;
+    }
+    .pr-tray::before { top: 9px; }
+    .pr-tray::after { top: 17px; right: 40px; }
+    .pr-body {
+        position: absolute; top: 26px; left: 0; z-index: 2;
+        width: 220px; height: 72px; border-radius: 16px;
+        background: linear-gradient(160deg, #1d1db0 0%, #000080 55%, #000060 100%);
+        box-shadow: 0 10px 22px rgba(0, 0, 128, .35), inset 0 1px 0 rgba(255, 255, 255, .18);
+    }
+    .pr-keys { position: absolute; top: 15px; left: 18px; display: flex; gap: 6px; }
+    .pr-keys span { width: 18px; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, .22); }
+    .pr-led {
+        position: absolute; top: 13px; right: 18px;
+        width: 10px; height: 10px; border-radius: 50%;
+        background: #FF6B00; box-shadow: 0 0 8px #FF6B00;
+    }
+    .pr-slot {
+        position: absolute; bottom: 13px; left: 26px; right: 26px;
+        height: 7px; border-radius: 4px; background: #00002e;
+    }
+    .pr-out {
+        position: absolute; top: 82px; left: 36px; z-index: 3;
+        width: 148px; height: 166px; overflow: hidden;
+    }
+    .pr-paper {
+        position: relative;
+        width: 100%; height: 160px;
+        padding: 10px 11px;
+        background: #fff;
+        border: 1px solid #E2E8F0; border-top: none;
+        border-radius: 0 0 6px 6px;
+        box-shadow: 0 8px 16px rgba(15, 23, 42, .16);
+        text-align: left;
+        transform: translateY(-100%);
+    }
+    .pr-p-head {
+        height: 17px; padding-left: 6px; border-radius: 3px;
+        background: #000080; color: #fff;
+        font: 700 8px/17px 'Poppins', Arial, sans-serif; letter-spacing: 1.6px;
+    }
+    .pr-p-num {
+        margin: 6px 0 9px;
+        font: 700 9px/1.2 'Poppins', Arial, sans-serif; color: #1E293B;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .pr-p-line { height: 5px; margin-bottom: 6px; border-radius: 3px; background: #E2E8F0; }
+    .pr-p-total { display: flex; justify-content: space-between; align-items: center; margin-top: 11px; }
+    .pr-p-total span { height: 6px; border-radius: 3px; }
+    .pr-stamp {
+        position: absolute; right: 7px; bottom: 20px;
+        padding: 2px 7px;
+        border: 2.5px solid #16A34A; border-radius: 6px;
+        background: rgba(22, 163, 74, .07);
+        color: #16A34A;
+        font: 800 11px/1.25 'Poppins', Arial, sans-serif; letter-spacing: 1px;
+        opacity: 0;
+        transform: rotate(-14deg) scale(2.4);
+    }
+
+    /* ── Textes & progression ─────────────────────────────────── */
+    .pr-title { margin: 0 0 .3rem; font-size: 1.05rem; font-weight: 800; color: #0f172a; }
+    .pr-sub { margin: 0 0 .9rem; min-height: 1.3em; font-size: .86rem; color: #64748b; }
+    .pr-sub b { color: #000080; }
+    .pr-done-txt { display: none; color: #16A34A; font-weight: 600; }
+    .pr-done-txt b { color: #16A34A; }
+    #mlp-print.is-done .pr-printing-txt { display: none; }
+    #mlp-print.is-done .pr-done-txt { display: inline; }
+    .pr-bar { height: 5px; border-radius: 5px; background: #EEF2F7; overflow: hidden; }
+    .pr-bar span {
+        display: block; width: 0; height: 100%; border-radius: 5px;
+        background: linear-gradient(90deg, #FF6B00, #ffb347);
+    }
+    #mlp-print.is-done .pr-bar span { background: linear-gradient(90deg, #16A34A, #4ade80); }
+    .pr-fallback { display: none; margin-top: 1rem; }
+    #mlp-print.is-blocked .pr-fallback { display: block; }
+    #mlp-print.is-blocked .pr-bar { display: none; }
+    .pr-open {
+        display: inline-flex; align-items: center; gap: .45rem;
+        padding: .65rem 1.3rem; border-radius: 10px;
+        background: #000080; color: #fff; font-weight: 700; font-size: .9rem;
+        text-decoration: none;
+    }
+    .pr-open:hover { background: #000060; color: #fff; }
+
+    /* ── Animations ───────────────────────────────────────────── */
+    #mlp-print.is-playing .pr-paper { animation: prPaperOut 1.6s cubic-bezier(.45, .05, .35, 1) .25s forwards; }
+    #mlp-print.is-playing .pr-body { animation: prShake .16s linear .25s 10; }
+    #mlp-print.is-playing .pr-led { animation: prBlink .32s steps(2, jump-none) .25s 5; }
+    #mlp-print.is-playing .pr-stamp { animation: prStamp .32s cubic-bezier(.3, 1.6, .5, 1) 1.95s forwards; }
+    #mlp-print.is-playing .pr-bar span { animation: prProgress 2.25s ease-out forwards; }
+    #mlp-print.is-done .pr-led { background: #22c55e; box-shadow: 0 0 8px #22c55e; }
+
+    @keyframes prPaperOut {
+        0%   { transform: translateY(-100%); }
+        18%  { transform: translateY(-82%); }
+        24%  { transform: translateY(-80%); }
+        46%  { transform: translateY(-52%); }
+        52%  { transform: translateY(-50%); }
+        76%  { transform: translateY(-22%); }
+        82%  { transform: translateY(-20%); }
+        100% { transform: translateY(0); }
+    }
+    @keyframes prShake {
+        0%, 100% { transform: translateX(0); }
+        25%      { transform: translateX(-1.2px); }
+        75%      { transform: translateX(1.2px); }
+    }
+    @keyframes prBlink { 0% { opacity: 1; } 100% { opacity: .25; } }
+    @keyframes prStamp {
+        0%   { opacity: 0;   transform: rotate(-14deg) scale(2.4); }
+        100% { opacity: .95; transform: rotate(-14deg) scale(1); }
+    }
+    @keyframes prThump {
+        0%, 100% { transform: none; }
+        40%      { transform: scale(.985) translateY(2px); }
+    }
+    @keyframes prProgress {
+        0%   { width: 0; }
+        70%  { width: 82%; }
+        100% { width: 100%; }
+    }
+    @media print { #mlp-print { display: none !important; } }
+</style>
+
+<div id="mlp-print" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="mlpPrintTitle">
+    <div class="pr-card">
+        <button type="button" class="pr-close" aria-label="Fermer">&times;</button>
+
+        <div class="pr-stage" aria-hidden="true">
+            <div class="pr-tray"></div>
+            <div class="pr-body">
+                <div class="pr-keys"><span></span><span></span></div>
+                <div class="pr-led"></div>
+                <div class="pr-slot"></div>
+            </div>
+            <div class="pr-out">
+                <div class="pr-paper">
+                    <div class="pr-p-head">FACTURE</div>
+                    <div class="pr-p-num" data-pr-num></div>
+                    <div class="pr-p-line" style="width:88%;"></div>
+                    <div class="pr-p-line" style="width:70%;"></div>
+                    <div class="pr-p-line" style="width:80%;"></div>
+                    <div class="pr-p-line" style="width:55%;"></div>
+                    <div class="pr-p-total">
+                        <span style="width:30%;background:#CBD5E1;"></span>
+                        <span style="width:34%;background:#16A34A;"></span>
+                    </div>
+                    <div class="pr-stamp">DÉFINITIVE ✓</div>
+                </div>
+            </div>
+        </div>
+
+        <p class="pr-title" id="mlpPrintTitle">Impression de la facture définitive</p>
+        <p class="pr-sub" aria-live="polite">
+            <span class="pr-printing-txt">Préparation du document <b data-pr-num></b>…</span>
+            <span class="pr-done-txt">Facture <b data-pr-num></b> prête</span>
+        </p>
+        <div class="pr-bar"><span></span></div>
+        <div class="pr-fallback">
+            <a href="#" class="pr-open" target="_blank" rel="noopener">
+                <i class='bx bx-link-external'></i> Ouvrir la facture
+            </a>
+        </div>
+    </div>
+</div>
+
+<script>
+(function () {
+    var overlay = document.getElementById('mlp-print');
+    if (!overlay) return;
+
+    var openBtn = overlay.querySelector('.pr-open');
+    var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var timers = [];
+    var lastFocus = null;
+
+    function clearTimers() {
+        timers.forEach(clearTimeout);
+        timers = [];
+    }
+
+    function close() {
+        clearTimers();
+        overlay.classList.remove('is-open');
+        overlay.setAttribute('aria-hidden', 'true');
+        timers.push(setTimeout(function () { overlay.classList.remove('is-playing', 'is-done', 'is-blocked'); }, 260));
+        if (lastFocus && lastFocus.focus) lastFocus.focus();
+    }
+
+    function play(url, numero) {
+        clearTimers();
+        lastFocus = document.activeElement;
+        overlay.querySelectorAll('[data-pr-num]').forEach(function (el) { el.textContent = numero; });
+        openBtn.href = url;
+
+        // Relance propre des animations CSS
+        overlay.classList.remove('is-playing', 'is-done', 'is-blocked');
+        void overlay.offsetWidth;
+        overlay.classList.add('is-open', 'is-playing');
+        overlay.setAttribute('aria-hidden', 'false');
+
+        timers.push(setTimeout(function () { overlay.classList.add('is-done'); }, 2300));
+        timers.push(setTimeout(function () {
+            // Ouverture encore couverte par le clic de l'utilisateur (activation < 5 s)
+            var win = window.open(url, '_blank');
+            if (win) {
+                timers.push(setTimeout(close, 450));
+            } else {
+                overlay.classList.add('is-blocked');
+                openBtn.focus();
+            }
+        }, 2550));
+    }
+
+    document.addEventListener('click', function (e) {
+        var link = e.target.closest && e.target.closest('a[data-print-facture]');
+        if (!link || e.defaultPrevented || reduceMotion) return;
+        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        play(link.href, link.getAttribute('data-print-facture'));
+    });
+
+    overlay.addEventListener('click', function (e) {
+        if (e.target === overlay || e.target.closest('.pr-close')) { close(); return; }
+        if (e.target.closest('.pr-open')) setTimeout(close, 150);
+    });
+
+    document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape' && overlay.classList.contains('is-open')) close();
+    });
+})();
+</script>

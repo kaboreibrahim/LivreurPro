@@ -1,0 +1,297 @@
+{% comment %}
+  Squelette de chargement (skeleton loading) commun à toutes les pages.
+
+  À inclure juste après <body> :
+    {% include "layouts/_skeleton.html" with variant="dashboard" %}   (Gestionnaire, Client, Livreur)
+    {% include "layouts/_skeleton.html" with variant="site" %}        (site public)
+    {% include "layouts/_skeleton.html" with variant="auth" %}        (connexion / inscription)
+
+  Comportement :
+  - affiché pendant le chargement initial, masqué au `load` (au plus 1,2 s après
+    DOMContentLoaded, pour que les images/cartes lentes ne le retiennent pas) ;
+  - ré-affiché au clic sur un lien interne et à la soumission d'un formulaire,
+    jusqu'à l'arrivée de la page suivante ;
+  - en dashboard, les barres de navigation fixes restent visibles (le squelette
+    ne couvre que la zone de contenu) ;
+  - anti double-soumission des formulaires (boutons désactivés pendant l'envoi).
+  Exclusions : liens target="_blank", ancres, tel:/mailto:, téléchargements,
+  liens/formulaires gérés en JS (preventDefault), attribut data-no-loader.
+{% endcomment %}
+<style>
+    #mlp-skeleton {
+        position: fixed;
+        inset: 0;
+        z-index: 990;
+        overflow: hidden;
+        background: #F0F2F7;
+        opacity: 1;
+        visibility: visible;
+        transition: opacity .28s ease, visibility .28s ease;
+    }
+    #mlp-skeleton, #mlp-skeleton * { box-sizing: border-box; }
+    #mlp-skeleton.is-hidden {
+        opacity: 0;
+        visibility: hidden;
+        pointer-events: none;
+    }
+    /* Dashboard : ne couvre que la zone de contenu (les barres de navigation
+       fixes restent visibles) mais passe au-dessus des modals Bootstrap (1055). */
+    #mlp-skeleton.sk-dashboard { top: 70px; z-index: 1060; background: #FAFAFA; }
+    @media (max-width: 768px) {
+        #mlp-skeleton.sk-dashboard { top: 60px; bottom: 70px; }
+    }
+    #mlp-skeleton.sk-site { z-index: 1100; background: #fff; }
+    #mlp-skeleton.sk-auth { z-index: 1100; background: #F5F5F9; display: flex; align-items: center; justify-content: center; }
+
+    /* ── Os (blocs gris animés) ─────────────────────────────── */
+    .sk-bone {
+        position: relative;
+        overflow: hidden;
+        background: #E4E8F0;
+        border-radius: 8px;
+    }
+    .sk-bone::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        transform: translateX(-100%);
+        background: linear-gradient(90deg, transparent 0%, rgba(255,255,255,.65) 50%, transparent 100%);
+        animation: mlpSkShimmer 1.35s ease-in-out infinite;
+    }
+    @keyframes mlpSkShimmer { 100% { transform: translateX(100%); } }
+    .sk-bone.sk-dark { background: rgba(255,255,255,.14); }
+    .sk-bone.sk-dark::after { background: linear-gradient(90deg, transparent 0%, rgba(255,255,255,.18) 50%, transparent 100%); }
+    .sk-card {
+        background: #fff;
+        border-radius: 14px;
+        box-shadow: 0 1px 4px rgba(0,0,0,.06);
+        border: 1px solid #EDF0F4;
+    }
+    .sk-wrap { max-width: 1480px; margin: 0 auto; padding: 1.5rem 1.25rem; }
+    .sk-row { display: flex; align-items: center; gap: .9rem; }
+    .sk-col { display: flex; flex-direction: column; gap: .55rem; flex: 1; min-width: 0; }
+    .sk-circle { border-radius: 50%; flex-shrink: 0; }
+
+    /* Dashboard */
+    .sk-banner { height: 118px; border-radius: 20px; margin-bottom: 1.5rem; }
+    .sk-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1rem; margin-bottom: 1.5rem; }
+    .sk-stat { padding: 1.1rem; display: flex; flex-direction: column; gap: .7rem; }
+    .sk-grid { display: grid; grid-template-columns: 2fr 1fr; gap: 1.25rem; }
+    .sk-list { padding: 1.1rem 1.25rem; display: flex; flex-direction: column; gap: 1.1rem; }
+    .sk-side { padding: 1.1rem 1.25rem; display: flex; flex-direction: column; gap: .8rem; }
+    @media (max-width: 992px) {
+        .sk-stats { grid-template-columns: repeat(2, 1fr); }
+        .sk-grid { grid-template-columns: 1fr; }
+        .sk-side { display: none; }
+    }
+    @media (max-width: 768px) {
+        .sk-wrap { padding: 1rem .9rem; }
+        .sk-banner { height: 96px; border-radius: 16px; margin-bottom: 1rem; }
+        .sk-stats { gap: .7rem; margin-bottom: 1rem; }
+    }
+
+    /* Site public */
+    .sk-nav { height: 80px; background: linear-gradient(135deg, #000080 0%, #00006a 55%, #000055 100%); }
+    .sk-nav .sk-wrap { height: 100%; display: flex; align-items: center; justify-content: space-between; padding-top: 0; padding-bottom: 0; }
+    .sk-hero { padding: 3.5rem 1.25rem; max-width: 1140px; margin: 0 auto; display: grid; grid-template-columns: 1.1fr 1fr; gap: 2.5rem; align-items: center; }
+    .sk-features { max-width: 1140px; margin: 0 auto; padding: 0 1.25rem; display: grid; grid-template-columns: repeat(3, 1fr); gap: 1.25rem; }
+    .sk-feature { padding: 1.5rem; display: flex; flex-direction: column; gap: .8rem; }
+    .sk-nav-links { display: flex; gap: 1.4rem; align-items: center; }
+    @media (max-width: 992px) {
+        .sk-hero { grid-template-columns: 1fr; padding: 2rem 1.25rem; }
+        .sk-hero-img { display: none; }
+        .sk-features { grid-template-columns: 1fr; }
+        .sk-nav-links { display: none; }
+    }
+
+    /* Auth */
+    .sk-auth-card { width: min(420px, 92vw); padding: 2rem 1.75rem; display: flex; flex-direction: column; gap: 1rem; align-items: stretch; }
+
+    @media (prefers-reduced-motion: reduce) {
+        .sk-bone::after { animation: none; }
+        #mlp-skeleton { transition: none; }
+    }
+    @media print { #mlp-skeleton { display: none !important; } }
+</style>
+<noscript><style>#mlp-skeleton { display: none !important; }</style></noscript>
+
+<div id="mlp-skeleton" class="sk-{{ variant|default:'dashboard' }}" role="status" aria-live="polite" aria-busy="true" aria-label="Chargement de la page…">
+{% if variant == 'site' %}
+    <div class="sk-nav">
+        <div class="sk-wrap">
+            <div class="sk-row">
+                <div class="sk-bone sk-dark sk-circle" style="width:46px;height:46px;"></div>
+                <div class="sk-bone sk-dark" style="width:150px;height:16px;"></div>
+            </div>
+            <div class="sk-nav-links">
+                <div class="sk-bone sk-dark" style="width:60px;height:12px;"></div>
+                <div class="sk-bone sk-dark" style="width:60px;height:12px;"></div>
+                <div class="sk-bone sk-dark" style="width:60px;height:12px;"></div>
+                <div class="sk-bone sk-dark" style="width:60px;height:12px;"></div>
+                <div class="sk-bone" style="width:170px;height:40px;border-radius:30px;background:rgba(255,107,0,.8);"></div>
+            </div>
+        </div>
+    </div>
+    <div class="sk-hero">
+        <div class="sk-col" style="gap:1rem;">
+            <div class="sk-bone" style="width:38%;height:14px;"></div>
+            <div class="sk-bone" style="width:92%;height:38px;"></div>
+            <div class="sk-bone" style="width:70%;height:38px;"></div>
+            <div class="sk-bone" style="width:85%;height:14px;margin-top:.4rem;"></div>
+            <div class="sk-bone" style="width:75%;height:14px;"></div>
+            <div class="sk-row" style="margin-top:.8rem;">
+                <div class="sk-bone" style="width:170px;height:46px;border-radius:30px;"></div>
+                <div class="sk-bone" style="width:140px;height:46px;border-radius:30px;"></div>
+            </div>
+        </div>
+        <div class="sk-bone sk-hero-img" style="height:320px;border-radius:24px;"></div>
+    </div>
+    <div class="sk-features">
+        {% for i in "123" %}
+        <div class="sk-card sk-feature">
+            <div class="sk-bone" style="width:54px;height:54px;border-radius:14px;"></div>
+            <div class="sk-bone" style="width:60%;height:16px;"></div>
+            <div class="sk-bone" style="width:95%;height:11px;"></div>
+            <div class="sk-bone" style="width:80%;height:11px;"></div>
+        </div>
+        {% endfor %}
+    </div>
+{% elif variant == 'auth' %}
+    <div class="sk-card sk-auth-card">
+        <div class="sk-bone sk-circle" style="width:64px;height:64px;align-self:center;"></div>
+        <div class="sk-bone" style="width:60%;height:20px;align-self:center;"></div>
+        <div class="sk-bone" style="width:80%;height:11px;align-self:center;margin-bottom:.6rem;"></div>
+        <div class="sk-bone" style="width:30%;height:11px;"></div>
+        <div class="sk-bone" style="height:40px;"></div>
+        <div class="sk-bone" style="width:30%;height:11px;"></div>
+        <div class="sk-bone" style="height:40px;"></div>
+        <div class="sk-bone" style="height:42px;margin-top:.6rem;background:#C7CDF5;"></div>
+    </div>
+{% else %}
+    <div class="sk-wrap">
+        <div class="sk-bone sk-banner"></div>
+        <div class="sk-stats">
+            {% for i in "1234" %}
+            <div class="sk-card sk-stat">
+                <div class="sk-bone" style="width:40px;height:40px;border-radius:10px;"></div>
+                <div class="sk-bone" style="width:45%;height:24px;"></div>
+                <div class="sk-bone" style="width:70%;height:10px;"></div>
+            </div>
+            {% endfor %}
+        </div>
+        <div class="sk-grid">
+            <div class="sk-card sk-list">
+                <div class="sk-bone" style="width:35%;height:16px;"></div>
+                {% for i in "12345" %}
+                <div class="sk-row">
+                    <div class="sk-bone sk-circle" style="width:42px;height:42px;"></div>
+                    <div class="sk-col">
+                        <div class="sk-bone" style="width:55%;height:12px;"></div>
+                        <div class="sk-bone" style="width:80%;height:10px;"></div>
+                    </div>
+                    <div class="sk-bone" style="width:84px;height:26px;border-radius:20px;"></div>
+                </div>
+                {% endfor %}
+            </div>
+            <div class="sk-card sk-side">
+                <div class="sk-bone" style="width:50%;height:16px;"></div>
+                <div class="sk-bone" style="height:150px;border-radius:12px;"></div>
+                <div class="sk-bone" style="height:42px;border-radius:10px;"></div>
+                <div class="sk-bone" style="height:42px;border-radius:10px;"></div>
+                <div class="sk-bone" style="height:42px;border-radius:10px;"></div>
+            </div>
+        </div>
+    </div>
+{% endif %}
+</div>
+
+<script>
+(function () {
+    var sk = document.getElementById('mlp-skeleton');
+    if (!sk) return;
+
+    var failsafe = null;
+    var disabledButtons = [];
+
+    function hide() {
+        clearTimeout(failsafe);
+        sk.classList.add('is-hidden');
+        sk.setAttribute('aria-busy', 'false');
+    }
+
+    function show() {
+        sk.classList.remove('is-hidden');
+        sk.setAttribute('aria-busy', 'true');
+        // Si aucune nouvelle page n'arrive (téléchargement, erreur réseau…), on rend la main.
+        clearTimeout(failsafe);
+        failsafe = setTimeout(function () { hide(); restoreButtons(); }, 12000);
+    }
+
+    function restoreButtons() {
+        disabledButtons.forEach(function (btn) {
+            btn.disabled = false;
+            btn.style.opacity = '';
+            btn.style.cursor = '';
+        });
+        disabledButtons = [];
+    }
+
+    // ── Chargement initial ──────────────────────────────────────────────
+    if (document.readyState === 'complete') {
+        hide();
+    } else {
+        window.addEventListener('load', hide);
+        document.addEventListener('DOMContentLoaded', function () { setTimeout(hide, 1200); });
+        failsafe = setTimeout(hide, 8000);
+    }
+
+    // Retour arrière / avant depuis le cache du navigateur (bfcache)
+    window.addEventListener('pageshow', function (e) {
+        if (e.persisted) { hide(); restoreButtons(); }
+    });
+
+    // ── Navigation par lien interne ─────────────────────────────────────
+    document.addEventListener('click', function (e) {
+        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        var link = e.target.closest && e.target.closest('a[href]');
+        if (!link) return;
+        // Décision différée : laisse aux scripts de la page le temps d'appeler preventDefault().
+        setTimeout(function () {
+            if (e.defaultPrevented) return;
+            if (link.hasAttribute('download') || link.hasAttribute('data-no-loader') || link.hasAttribute('data-bs-toggle')) return;
+            var target = (link.getAttribute('target') || '').toLowerCase();
+            if (target && target !== '_self') return;
+            var href = link.getAttribute('href') || '';
+            if (!href || href.charAt(0) === '#' || /^(javascript|mailto|tel|sms|whatsapp):/i.test(href)) return;
+            var url;
+            try { url = new URL(link.href, location.href); } catch (err) { return; }
+            if (url.origin !== location.origin) return;
+            if (url.pathname === location.pathname && url.search === location.search && url.hash) return;
+            if (/\.(pdf|zip|csv|xlsx?|docx?)$/i.test(url.pathname)) return;
+            show();
+        }, 0);
+    });
+
+    // ── Soumission de formulaire (+ anti double-soumission) ─────────────
+    document.addEventListener('submit', function (e) {
+        var form = e.target;
+        if (!form || form.tagName !== 'FORM') return;
+        setTimeout(function () {
+            if (e.defaultPrevented || form.hasAttribute('data-no-loader')) return;
+            var target = (form.getAttribute('target') || '').toLowerCase();
+            if (target && target !== '_self') return;
+            // Désactivé après coup (setTimeout) pour que le nom/valeur du bouton
+            // cliqué reste bien envoyé avec le formulaire.
+            form.querySelectorAll('[type="submit"], button:not([type="button"]):not([type="reset"]), .btn-submit')
+                .forEach(function (btn) {
+                    if (btn.disabled) return;
+                    btn.disabled = true;
+                    btn.style.opacity = '0.65';
+                    btn.style.cursor = 'not-allowed';
+                    disabledButtons.push(btn);
+                });
+            show();
+        }, 0);
+    });
+})();
+</script>

@@ -1,4 +1,5 @@
 from urllib import request
+import datetime
 from django.db import models, transaction
 from django.utils import timezone
 import uuid
@@ -33,8 +34,47 @@ class ClientInvite(models.Model):
         return f"{self.prenom} {self.nom}"
 
 
+class FacturableMixin:
+    """Cycle de vie commun à tous les documents facturables (DCL, LivraisonManuelle…).
+
+    1. Création → **proforma** (numéro PRO-AAAA-MM-NNNN) : document provisoire,
+       encore modifiable (désignation, montant…).
+    2. Validation → **facture définitive** (numéro FACT-AAAA-MM-NNNN) : figée,
+       plus aucune modification possible.
+
+    Le modèle doit déclarer les champs `numero_proforma`/`date_proforma` et
+    `numero_facture`/`date_facture`.
+    """
+
+    @property
+    def facture_statut(self):
+        """'DEFINITIVE', 'PROFORMA' ou None (aucune facture créée)."""
+        if self.numero_facture:
+            return 'DEFINITIVE'
+        if self.numero_proforma:
+            return 'PROFORMA'
+        return None
+
+    @property
+    def est_facture_definitive(self):
+        return bool(self.numero_facture)
+
+    @property
+    def est_proforma(self):
+        return bool(self.numero_proforma) and not self.numero_facture
+
+    def get_or_create_numero_proforma(self):
+        return assign_numero_proforma(self)
+
+    def get_or_create_numero_facture(self):
+        """Valide la facture : attribue (une seule fois) le numéro définitif
+        FACT-AAAA-MM-NNNN — séquence mensuelle partagée par tous les documents
+        facturables (voir assign_numero_facture)."""
+        return assign_numero_facture(self)
+
+
 #### DCL Demande de course en ligne  #####
-class DCL(SafeDeleteModel, LifecycleModel):
+class DCL(FacturableMixin, SafeDeleteModel, LifecycleModel):
 
     id=models.UUIDField("ID",primary_key=True,default=uuid.uuid4,editable=False)
 
@@ -231,7 +271,15 @@ class DCL(SafeDeleteModel, LifecycleModel):
         verbose_name="Date de livraison effective"
     )
 
-    # Facturation — numéro définitif, assigné une seule fois (voir get_or_create_numero_facture)
+    # Facturation — proforma (modifiable) puis facture définitive (figée), voir FacturableMixin
+    numero_proforma = models.CharField(
+        max_length=30, unique=True, null=True, blank=True,
+        verbose_name="Numéro de proforma"
+    )
+    date_proforma = models.DateTimeField(
+        null=True, blank=True,
+        verbose_name="Date de la proforma"
+    )
     numero_facture = models.CharField(
         max_length=30, unique=True, null=True, blank=True,
         verbose_name="Numéro de facture"
@@ -243,7 +291,7 @@ class DCL(SafeDeleteModel, LifecycleModel):
     designation_facture = models.CharField(
         max_length=255, null=True, blank=True,
         verbose_name="Désignation (facture)",
-        help_text="Description du colis à facturer, saisie par le gestionnaire à la première génération de la facture — définitive au même titre que le numéro de facture"
+        help_text="Description du colis à facturer — modifiable tant que la facture est en proforma, figée à la validation (facture définitive)"
     )
 
     class Meta:
@@ -446,13 +494,6 @@ class DCL(SafeDeleteModel, LifecycleModel):
             self.statut = new_status
             self.save()
 
-    def get_or_create_numero_facture(self):
-        """Retourne le numéro de facture de cette demande, ou en génère un nouveau
-        et définitif la première fois (format FACT-AAAA-MM-NNNN, séquence mensuelle,
-        partagée avec les autres types de documents facturables — voir assign_numero_facture).
-        """
-        return assign_numero_facture(self)
-
     def calculate_distance(self):
        
         import requests
@@ -495,61 +536,121 @@ class DCL(SafeDeleteModel, LifecycleModel):
 
 
 class FactureCounter(models.Model):
-    """Compteur du dernier numéro de facture émis pour un mois donné.
+    """Compteur du dernier numéro émis pour un type de document et un mois donnés.
 
-    Verrouillé (select_for_update) et incrémenté dans DCL.get_or_create_numero_facture()
-    pour garantir une numérotation séquentielle sans collision ni trou.
+    Deux séquences indépendantes : PRO (proformas) et FACT (factures définitives).
+    Les proformas ont leur propre séquence pour que la numérotation légale des
+    factures définitives reste continue, sans trou, même si une proforma est
+    abandonnée ou supprimée.
+    Verrouillé (select_for_update) et incrémenté dans _assign_numero().
     """
+    TYPE_PROFORMA = 'PRO'
+    TYPE_FACTURE = 'FACT'
+    TYPE_DOCUMENT_CHOICES = [
+        (TYPE_PROFORMA, 'Proforma'),
+        (TYPE_FACTURE, 'Facture définitive'),
+    ]
+
+    type_document = models.CharField(
+        max_length=10, choices=TYPE_DOCUMENT_CHOICES, default=TYPE_FACTURE,
+        verbose_name="Type de document"
+    )
     annee = models.PositiveIntegerField(verbose_name="Année")
     mois = models.PositiveSmallIntegerField(verbose_name="Mois")
     dernier_numero = models.PositiveIntegerField(default=0, verbose_name="Dernier numéro émis")
 
     class Meta:
-        unique_together = ('annee', 'mois')
+        unique_together = ('type_document', 'annee', 'mois')
         verbose_name = "Compteur de facture"
         verbose_name_plural = "Compteurs de facture"
 
     def __str__(self):
-        return f"{self.annee}-{self.mois:02d} → {self.dernier_numero}"
+        return f"{self.type_document} {self.annee}-{self.mois:02d} → {self.dernier_numero}"
 
 
-def assign_numero_facture(instance):
-    """Assigne (une seule fois, atomiquement) un numéro de facture définitif et
-    séquentiel (format FACT-AAAA-MM-NNNN, séquence mensuelle) à `instance`.
+def _assign_numero(instance, type_document, champ_numero, champ_date, champ_date_source=None):
+    """Assigne (une seule fois, atomiquement) un numéro séquentiel
+    `{type_document}-AAAA-MM-NNNN` (séquence mensuelle) au champ `champ_numero`
+    de `instance`, et la date d'émission à `champ_date`.
 
-    Partagé par tous les types de documents facturables (DCL, LivraisonManuelle,
-    ...) via le même FactureCounter, pour garantir une numérotation légale
-    continue sans collision ni chevauchement entre les différentes sources.
-    `instance` doit avoir des champs `numero_facture`/`date_facture` et un pk
+    Date d'émission : la valeur de `champ_date_source` si elle est renseignée
+    (ex. la date de la proforma pour une facture définitive), sinon maintenant.
+    L'année et le mois du numéro suivent cette date, pour que le numéro reste
+    cohérent avec la date imprimée sur le document.
+
+    Verrouille la ligne de l'instance et celle du compteur (select_for_update)
+    pour rester sûr sous requêtes concurrentes. `instance` doit avoir un pk
     déjà enregistré en base.
     """
-    if instance.numero_facture:
-        return instance.numero_facture
+    if getattr(instance, champ_numero):
+        return getattr(instance, champ_numero)
 
     model = type(instance)
     with transaction.atomic():
         obj = model.objects.select_for_update().get(pk=instance.pk)
-        if obj.numero_facture:
-            instance.numero_facture = obj.numero_facture
-            instance.date_facture = obj.date_facture
-            return instance.numero_facture
+        if getattr(obj, champ_numero):
+            setattr(instance, champ_numero, getattr(obj, champ_numero))
+            setattr(instance, champ_date, getattr(obj, champ_date))
+            return getattr(instance, champ_numero)
 
-        now = timezone.now()
+        # Lue sur la ligne verrouillée (et non sur `instance`, potentiellement périmée)
+        emission = (getattr(obj, champ_date_source) if champ_date_source else None) or timezone.now()
+        periode = timezone.localtime(emission)
         counter, _ = FactureCounter.objects.select_for_update().get_or_create(
-            annee=now.year, mois=now.month, defaults={'dernier_numero': 0}
+            type_document=type_document, annee=periode.year, mois=periode.month,
+            defaults={'dernier_numero': 0},
         )
         counter.dernier_numero += 1
         counter.save(update_fields=['dernier_numero'])
 
-        numero = f"FACT-{now.year}-{now.month:02d}-{counter.dernier_numero:04d}"
-        obj.numero_facture = numero
-        obj.date_facture = now
-        obj.save(update_fields=['numero_facture', 'date_facture'])
+        numero = f"{type_document}-{periode.year}-{periode.month:02d}-{counter.dernier_numero:04d}"
+        setattr(obj, champ_numero, numero)
+        setattr(obj, champ_date, emission)
+        obj.save(update_fields=[champ_numero, champ_date])
 
-        instance.numero_facture = numero
-        instance.date_facture = now
+        setattr(instance, champ_numero, numero)
+        setattr(instance, champ_date, emission)
 
-    return instance.numero_facture
+    return getattr(instance, champ_numero)
+
+
+def date_de_facturation(jour):
+    """Convertit une date de facturation saisie (datetime.date) en datetime
+    « aware » : maintenant si c'est aujourd'hui, sinon minuit (heure locale)."""
+    if jour == timezone.localdate():
+        return timezone.now()
+    return timezone.make_aware(datetime.datetime.combine(jour, datetime.time.min))
+
+
+def assign_numero_proforma(instance):
+    """Assigne (une seule fois) le numéro de proforma PRO-AAAA-MM-NNNN à `instance`.
+    Séquence distincte de celle des factures définitives.
+
+    Si `date_proforma` a déjà été renseignée (date de facturation saisie par le
+    gestionnaire), elle est conservée ; sinon c'est la date du jour."""
+    return _assign_numero(
+        instance, FactureCounter.TYPE_PROFORMA, 'numero_proforma', 'date_proforma',
+        champ_date_source='date_proforma',
+    )
+
+
+def assign_numero_facture(instance):
+    """Valide la facture : assigne (une seule fois, atomiquement) un numéro de
+    facture définitif et séquentiel (format FACT-AAAA-MM-NNNN, séquence mensuelle)
+    à `instance`.
+
+    La facture définitive conserve la date de sa proforma (date_facture =
+    date_proforma) : la validation ne change pas la date du document. Le mois du
+    numéro FACT suit donc lui aussi la date de la proforma.
+
+    Partagé par tous les types de documents facturables (DCL, LivraisonManuelle,
+    ...) via le même FactureCounter, pour garantir une numérotation légale
+    continue sans collision ni chevauchement entre les différentes sources.
+    """
+    return _assign_numero(
+        instance, FactureCounter.TYPE_FACTURE, 'numero_facture', 'date_facture',
+        champ_date_source='date_proforma',
+    )
 
 
 class Notification(models.Model):

@@ -1,3 +1,5 @@
+from datetime import date
+
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.db.models import Count, Q
@@ -65,12 +67,13 @@ def creer_livraison_manuelle(request):
 
     try:
         montant = float(request.POST.get('montant'))
+        date_livraison = date.fromisoformat(request.POST.get('date_livraison'))
     except (TypeError, ValueError):
-        messages.error(request, "Le montant saisi n'est pas valide.")
+        messages.error(request, "Le montant ou la date saisis ne sont pas valides.")
         return redirect('Gestionnaire:livraisons_manuelles_liste')
 
-    LivraisonManuelle.objects.create(
-        date_livraison=request.POST.get('date_livraison'),
+    livraison = LivraisonManuelle.objects.create(
+        date_livraison=date_livraison,
         client_nom=request.POST.get('client_nom').strip(),
         client_telephone=request.POST.get('client_telephone', '').strip() or None,
         nature_colis=request.POST.get('nature_colis').strip(),
@@ -80,7 +83,14 @@ def creer_livraison_manuelle(request):
         montant=montant,
         cree_par=request.user,
     )
-    messages.success(request, "La livraison a été ajoutée au registre.")
+    # Une ligne = une facture : elle naît en proforma (modifiable jusqu'à validation),
+    # datée de la « Date » saisie sur la ligne.
+    livraison.sync_date_facturation()
+    livraison.get_or_create_numero_proforma()
+    messages.success(
+        request,
+        f"La livraison a été ajoutée au registre (facture proforma {livraison.numero_proforma}).",
+    )
     return redirect('Gestionnaire:livraisons_manuelles_liste')
 
 
@@ -88,11 +98,12 @@ def creer_livraison_manuelle(request):
 @role_required("gestionnaire")
 @require_POST
 def modifier_livraison_manuelle(request, pk):
-    """Modifie une ligne du registre — verrouillée dès qu'une facture a été générée."""
+    """Modifie une ligne du registre (= sa proforma) — verrouillée dès que la
+    facture a été validée (facture définitive)."""
     livraison = get_object_or_404(LivraisonManuelle, pk=pk)
 
     if livraison.numero_facture:
-        messages.error(request, "Cette livraison a déjà été facturée et ne peut plus être modifiée.")
+        messages.error(request, "La facture de cette livraison a été validée (définitive) : elle ne peut plus être modifiée.")
         return redirect('Gestionnaire:livraisons_manuelles_liste')
 
     champs_requis = ['date_livraison', 'client_nom', 'nature_colis', 'lieu_depart', 'lieu_arrivee', 'montant']
@@ -102,11 +113,12 @@ def modifier_livraison_manuelle(request, pk):
 
     try:
         montant = float(request.POST.get('montant'))
+        date_livraison = date.fromisoformat(request.POST.get('date_livraison'))
     except (TypeError, ValueError):
-        messages.error(request, "Le montant saisi n'est pas valide.")
+        messages.error(request, "Le montant ou la date saisis ne sont pas valides.")
         return redirect('Gestionnaire:livraisons_manuelles_liste')
 
-    livraison.date_livraison = request.POST.get('date_livraison')
+    livraison.date_livraison = date_livraison
     livraison.client_nom = request.POST.get('client_nom').strip()
     livraison.client_telephone = request.POST.get('client_telephone', '').strip() or None
     livraison.nature_colis = request.POST.get('nature_colis').strip()
@@ -115,6 +127,7 @@ def modifier_livraison_manuelle(request, pk):
     livraison.observations = request.POST.get('observations', '').strip() or None
     livraison.montant = montant
     livraison.save()
+    livraison.sync_date_facturation()  # la proforma suit la date modifiée
 
     messages.success(request, "La livraison a été mise à jour.")
     return redirect('Gestionnaire:livraisons_manuelles_liste')
@@ -124,11 +137,12 @@ def modifier_livraison_manuelle(request, pk):
 @role_required("gestionnaire")
 @require_POST
 def supprimer_livraison_manuelle(request, pk):
-    """Supprime une ligne du registre — verrouillée dès qu'une facture a été générée."""
+    """Supprime une ligne du registre — verrouillée dès que la facture a été
+    validée (facture définitive)."""
     livraison = get_object_or_404(LivraisonManuelle, pk=pk)
 
     if livraison.numero_facture:
-        messages.error(request, "Cette livraison a déjà été facturée et ne peut plus être supprimée.")
+        messages.error(request, "La facture de cette livraison a été validée (définitive) : elle ne peut plus être supprimée.")
         return redirect('Gestionnaire:livraisons_manuelles_liste')
 
     livraison.delete()

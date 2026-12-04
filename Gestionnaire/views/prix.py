@@ -13,6 +13,13 @@ def modifier_prix(request, pk):
         nouveau_prix = request.POST.get('prix')
         nouveau_statut = request.POST.get('nouveau_statut')
         
+        if demande.numero_facture:
+            messages.error(
+                request,
+                f"La facture définitive {demande.numero_facture} a été émise : le prix ne peut plus être modifié.",
+            )
+            return redirect('Gestionnaire:detail_demande', pk=demande.pk)
+
         if not nouveau_prix:
             messages.error(request, "Veuillez saisir un prix valide.")
             return redirect('Gestionnaire:detail_demande', pk=demande.pk)

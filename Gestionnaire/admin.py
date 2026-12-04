@@ -22,7 +22,7 @@ admin.site.register(Gestionnaire, GestionnaireAdmin)
 
 @admin.register(LivraisonManuelle)
 class LivraisonManuelleAdmin(admin.ModelAdmin):
-    list_display = ('date_livraison', 'client_nom', 'nature_colis', 'lieu_depart', 'lieu_arrivee', 'montant', 'numero_facture')
-    search_fields = ('client_nom', 'client_telephone', 'nature_colis')
+    list_display = ('date_livraison', 'client_nom', 'nature_colis', 'lieu_depart', 'lieu_arrivee', 'montant', 'numero_proforma', 'numero_facture')
+    search_fields = ('client_nom', 'client_telephone', 'nature_colis', 'numero_proforma', 'numero_facture')
     list_filter = ('date_livraison',)
-    readonly_fields = ('id', 'numero_facture', 'date_facture')
+    readonly_fields = ('id', 'numero_proforma', 'date_proforma', 'numero_facture', 'date_facture')
