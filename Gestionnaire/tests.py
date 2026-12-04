@@ -1,6 +1,10 @@
 from datetime import date, timedelta
 from decimal import Decimal
+from io import StringIO
+from unittest import skipIf
 
+from django.core.management import call_command
+from django.db import connection
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -241,3 +245,26 @@ class FacturationProformaTests(TestCase):
         self.client.post(self._url('valider_facture'))
         self.demande.refresh_from_db()
         self.assertEqual(self.demande.numero_facture, f"FACT-{now.year}-{now.month:02d}-0002")
+
+
+@skipIf(connection.vendor == 'postgresql', "PostgreSQL a un vrai type UUID : impossible d'y stocker une valeur invalide")
+class DiagnosticUUIDTests(TestCase):
+    """Reproduit l'erreur de production (MySQL : UUID stockés en texte)."""
+
+    def test_detecte_un_uuid_invalide(self):
+        livraison = LivraisonManuelle.objects.create(
+            date_livraison=date.today(), client_nom='OOA', nature_colis='Flexitank',
+            lieu_depart='Port', lieu_arrivee='Yopougon', montant=Decimal('25000'),
+        )
+        table = LivraisonManuelle._meta.db_table
+        with connection.cursor() as cursor:
+            cursor.execute(f'UPDATE "{table}" SET id = %s WHERE id = %s', ['abc-123', livraison.pk.hex])
+
+        # C'est exactement l'erreur vue en production
+        with self.assertRaisesMessage(ValueError, 'badly formed hexadecimal UUID string'):
+            list(LivraisonManuelle.objects.all())
+
+        out = StringIO()
+        call_command('diagnostiquer_uuid', stdout=out)
+        self.assertIn('Gestionnaire.LivraisonManuelle.id', out.getvalue())
+        self.assertIn("'abc-123'", out.getvalue())
