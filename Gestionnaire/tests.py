@@ -10,7 +10,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from Auth.models import CustomUser
-from Demande.models import DCL, FactureCounter
+from Demande.models import DCL, ClientInvite, FactureCounter
 from Gestionnaire.models import LivraisonManuelle
 
 
@@ -251,20 +251,47 @@ class FacturationProformaTests(TestCase):
 class DiagnosticUUIDTests(TestCase):
     """Reproduit l'erreur de production (MySQL : UUID stockés en texte)."""
 
-    def test_detecte_un_uuid_invalide(self):
+    def _tronquer(self, model, obj, colonnes_liees=()):
+        """Simule l'import MySQL : UUID avec tirets tronqué à 32 caractères."""
+        tronque = str(obj.pk)[:32]
+        with connection.cursor() as cursor:
+            cursor.execute(f'UPDATE "{model._meta.db_table}" SET id = %s WHERE id = %s', [tronque, obj.pk.hex])
+            for table, colonne in colonnes_liees:
+                cursor.execute(f'UPDATE "{table}" SET "{colonne}" = %s WHERE "{colonne}" = %s', [tronque, obj.pk.hex])
+        return tronque
+
+    def test_detecte_et_corrige_les_uuid_tronques(self):
         livraison = LivraisonManuelle.objects.create(
             date_livraison=date.today(), client_nom='OOA', nature_colis='Flexitank',
             lieu_depart='Port', lieu_arrivee='Yopougon', montant=Decimal('25000'),
         )
-        table = LivraisonManuelle._meta.db_table
-        with connection.cursor() as cursor:
-            cursor.execute(f'UPDATE "{table}" SET id = %s WHERE id = %s', ['abc-123', livraison.pk.hex])
+        invite = ClientInvite.objects.create(nom='Koné', prenom='Awa', telephone='0700000000')
+        demande = DCL.objects.create(
+            adresse_depart='A', adresse_destination='B', description_colis='X', client_invite=invite,
+            poids_colis=Decimal('1'), valeur_colis=Decimal('1'), date_recuperation=timezone.now(),
+        )
+        lm_tronque = self._tronquer(LivraisonManuelle, livraison)
+        self._tronquer(ClientInvite, invite, [(DCL._meta.db_table, 'client_invite_id')])
 
         # C'est exactement l'erreur vue en production
         with self.assertRaisesMessage(ValueError, 'badly formed hexadecimal UUID string'):
             list(LivraisonManuelle.objects.all())
 
+        # Diagnostic : lecture seule
         out = StringIO()
         call_command('diagnostiquer_uuid', stdout=out)
         self.assertIn('Gestionnaire.LivraisonManuelle.id', out.getvalue())
-        self.assertIn("'abc-123'", out.getvalue())
+        self.assertIn(repr(lm_tronque), out.getvalue())
+        with self.assertRaises(ValueError):
+            list(LivraisonManuelle.objects.all())
+
+        # Correction
+        out = StringIO()
+        call_command('diagnostiquer_uuid', '--corriger', stdout=out)
+        self.assertIn('Toutes les valeurs UUID sont maintenant valides', out.getvalue())
+
+        repare = LivraisonManuelle.objects.get()
+        self.assertTrue(repare.pk.hex.startswith(lm_tronque.replace('-', '')))
+        self.assertEqual(repare.client_nom, 'OOA')
+        # La clé étrangère suit la nouvelle clé primaire
+        self.assertEqual(DCL.objects.select_related('client_invite').get(ref=demande.ref).client_invite.nom, 'Koné')

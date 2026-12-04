@@ -1,23 +1,27 @@
-"""Diagnostic (lecture seule) des identifiants UUID invalides en base.
+"""Diagnostic (et correction sur demande) des identifiants UUID invalides en base.
 
 Sur MySQL, Django stocke les UUIDField en texte (char(32)). Une valeur mal
-formée (chaîne vide, identifiant tronqué, entier…) fait planter toute page qui
-charge la ligne concernée, avec l'erreur
-« ValueError: badly formed hexadecimal UUID string ».
+formée — typiquement un UUID avec tirets (36 caractères) tronqué à 32 lors d'un
+import SQL — fait planter toute page qui charge la ligne concernée, avec
+l'erreur « ValueError: badly formed hexadecimal UUID string ».
 
 Usage (sur le serveur) :
-    python manage.py diagnostiquer_uuid
+    python manage.py diagnostiquer_uuid              # lecture seule
+    python manage.py diagnostiquer_uuid --corriger   # répare (faire une sauvegarde avant)
 
-N'écrit rien en base : lit les valeurs brutes en SQL (sans les convertisseurs
-de Django) et liste, pour chaque colonne UUID (clés primaires et clés
-étrangères vers une table à clé UUID), les valeurs qui ne sont pas des UUID
-valides.
+Correction :
+- clé primaire invalide → remplacée par un UUID valide qui conserve les
+  caractères hexadécimaux d'origine (préfixe reconnaissable), complétés au
+  hasard ; toutes les clés étrangères qui pointaient vers l'ancienne valeur sont
+  mises à jour avec la même nouvelle valeur ;
+- clé étrangère vide ('') sur un champ facultatif → remise à NULL ;
+- tout autre cas est seulement signalé (à corriger à la main).
 """
 import uuid
 
 from django.apps import apps
 from django.core.management.base import BaseCommand
-from django.db import connection, models
+from django.db import connection, models, transaction
 
 
 def _colonnes_uuid(model):
@@ -26,35 +30,73 @@ def _colonnes_uuid(model):
         if isinstance(field, models.UUIDField):
             yield field, field.column
         elif field.is_relation and (field.many_to_one or field.one_to_one):
-            target = getattr(field, 'target_field', None)
-            if isinstance(target, models.UUIDField):
+            if isinstance(getattr(field, 'target_field', None), models.UUIDField):
                 yield field, field.column
+
+
+def _texte(valeur):
+    if isinstance(valeur, (bytes, bytearray)):
+        return valeur.decode('utf-8', 'replace')
+    return str(valeur)
 
 
 def _est_uuid_valide(valeur):
     if isinstance(valeur, uuid.UUID):
         return True
-    if isinstance(valeur, (bytes, bytearray)):
-        valeur = valeur.decode('utf-8', 'replace')
     try:
-        uuid.UUID(str(valeur))
+        uuid.UUID(_texte(valeur))
         return True
     except (ValueError, AttributeError, TypeError):
         return False
 
 
+def _uuid_repare(valeur, existants):
+    """Nouvel UUID valide qui garde les caractères hexadécimaux d'origine."""
+    hexa = ''.join(c for c in _texte(valeur).lower() if c in '0123456789abcdef')[:32]
+    while True:
+        candidat = uuid.UUID((hexa + uuid.uuid4().hex)[:32])
+        if candidat.hex not in existants:
+            return candidat
+
+
 class Command(BaseCommand):
-    help = "Liste (sans rien modifier) les valeurs UUID invalides stockées en base."
+    help = "Liste les valeurs UUID invalides stockées en base (et les corrige avec --corriger)."
 
     def add_arguments(self, parser):
         parser.add_argument('--exemples', type=int, default=10,
                             help="Nombre maximum de lignes affichées par colonne (défaut : 10).")
+        parser.add_argument('--corriger', action='store_true',
+                            help="Répare les valeurs invalides (faire une sauvegarde de la base avant).")
 
     def handle(self, *args, **options):
-        qn = connection.ops.quote_name
-        total = 0
+        self.qn = connection.ops.quote_name
         self.stdout.write(f"Base : {connection.vendor} — {connection.settings_dict.get('NAME')}\n")
 
+        invalides = self._scanner(options['exemples'])
+        total = sum(len(v) for v in invalides.values())
+        if not total:
+            self.stdout.write(self.style.SUCCESS("Aucune valeur UUID invalide trouvée."))
+            return
+        if not options['corriger']:
+            self.stdout.write(self.style.WARNING(
+                f"\n{total} valeur(s) UUID invalide(s) trouvée(s). Aucune modification n'a été faite.\n"
+                f"Pour les réparer (après sauvegarde de la base) : python manage.py diagnostiquer_uuid --corriger"
+            ))
+            return
+
+        self._corriger(invalides)
+        restant = sum(len(v) for v in self._scanner(0, silencieux=True).values())
+        if restant:
+            self.stdout.write(self.style.WARNING(f"\n{restant} valeur(s) restent à corriger à la main."))
+        else:
+            self.stdout.write(self.style.SUCCESS("\nToutes les valeurs UUID sont maintenant valides."))
+
+    # ── Analyse ─────────────────────────────────────────────────────────────
+
+    def _scanner(self, exemples, silencieux=False):
+        """{(model, field): [(pk brut, valeur brute), …]} des valeurs invalides."""
+        qn = self.qn
+        resultat = {}
         with connection.cursor() as cursor:
             for model in apps.get_models():
                 if model._meta.proxy or not model._meta.managed:
@@ -65,25 +107,72 @@ class Command(BaseCommand):
                     cursor.execute(
                         f"SELECT {qn(pk_col)}, {qn(column)} FROM {qn(table)} WHERE {qn(column)} IS NOT NULL"
                     )
-                    invalides = [(pk, val) for pk, val in cursor.fetchall() if not _est_uuid_valide(val)]
-                    if not invalides:
+                    lignes = [(pk, val) for pk, val in cursor.fetchall() if not _est_uuid_valide(val)]
+                    if not lignes:
                         continue
-                    total += len(invalides)
-                    cible = ''
-                    if field.is_relation:
-                        cible = f" → référence {field.related_model._meta.db_table}"
+                    resultat[(model, field)] = lignes
+                    if silencieux:
+                        continue
+                    cible = f" → référence {field.related_model._meta.db_table}" if field.is_relation else ''
                     self.stdout.write(self.style.ERROR(
                         f"\n✗ {model._meta.label}.{field.name} (table {table}, colonne {column}){cible} : "
-                        f"{len(invalides)} valeur(s) invalide(s)"
+                        f"{len(lignes)} valeur(s) invalide(s)"
                     ))
-                    for pk, val in invalides[:options['exemples']]:
+                    for pk, val in lignes[:exemples]:
                         self.stdout.write(f"    ligne {pk_col}={pk!r} → valeur {val!r}")
-                    if len(invalides) > options['exemples']:
-                        self.stdout.write(f"    … et {len(invalides) - options['exemples']} autre(s)")
+                    if len(lignes) > exemples:
+                        self.stdout.write(f"    … et {len(lignes) - exemples} autre(s)")
+        return resultat
 
-        if total:
-            self.stdout.write(self.style.WARNING(
-                f"\n{total} valeur(s) UUID invalide(s) trouvée(s). Aucune modification n'a été faite."
-            ))
-        else:
-            self.stdout.write(self.style.SUCCESS("Aucune valeur UUID invalide trouvée."))
+    # ── Correction ──────────────────────────────────────────────────────────
+
+    def _corriger(self, invalides):
+        qn = self.qn
+        self.stdout.write("\nCorrection…")
+        with transaction.atomic(), connection.cursor() as cursor:
+            if connection.vendor == 'mysql':
+                # Les clés étrangères pointant vers une clé primaire réparée sont
+                # mises à jour juste après : on suspend la vérification le temps du lot.
+                cursor.execute("SET FOREIGN_KEY_CHECKS = 0")
+            try:
+                # 1) Clés primaires : nouvelle valeur + report sur les clés étrangères
+                for (model, field), lignes in invalides.items():
+                    if not field.primary_key:
+                        continue
+                    table = model._meta.db_table
+                    cursor.execute(f"SELECT {qn(field.column)} FROM {qn(table)}")
+                    existants = {_texte(v).replace('-', '').lower() for (v,) in cursor.fetchall()}
+                    for _, ancien in lignes:
+                        nouveau = _uuid_repare(ancien, existants)
+                        existants.add(nouveau.hex)
+                        valeur_db = field.get_db_prep_value(nouveau, connection)
+                        cursor.execute(
+                            f"UPDATE {qn(table)} SET {qn(field.column)} = %s WHERE {qn(field.column)} = %s",
+                            [valeur_db, ancien],
+                        )
+                        self.stdout.write(f"  {model._meta.label} : {ancien!r} → {nouveau}")
+                        for rel in model._meta.related_objects:
+                            fk = rel.field
+                            if not fk.concrete or fk.target_field != field:
+                                continue
+                            rel_table = fk.model._meta.db_table
+                            cursor.execute(
+                                f"UPDATE {qn(rel_table)} SET {qn(fk.column)} = %s WHERE {qn(fk.column)} = %s",
+                                [valeur_db, ancien],
+                            )
+                            if cursor.rowcount:
+                                self.stdout.write(f"      ↳ {cursor.rowcount} référence(s) mise(s) à jour dans {rel_table}.{fk.column}")
+
+                # 2) Clés étrangères vides sur un champ facultatif → NULL
+                for (model, field), lignes in invalides.items():
+                    if field.primary_key or not field.null:
+                        continue
+                    table = model._meta.db_table
+                    cursor.execute(
+                        f"UPDATE {qn(table)} SET {qn(field.column)} = NULL WHERE {qn(field.column)} = %s", ['']
+                    )
+                    if cursor.rowcount:
+                        self.stdout.write(f"  {model._meta.label}.{field.name} : {cursor.rowcount} valeur(s) vide(s) → NULL")
+            finally:
+                if connection.vendor == 'mysql':
+                    cursor.execute("SET FOREIGN_KEY_CHECKS = 1")
