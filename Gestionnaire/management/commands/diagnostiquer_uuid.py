@@ -70,7 +70,10 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         self.qn = connection.ops.quote_name
-        self.stdout.write(f"Base : {connection.vendor} — {connection.settings_dict.get('NAME')}\n")
+        self.stdout.write(f"Base : {connection.vendor} — {connection.settings_dict.get('NAME')}")
+        if connection.vendor == 'mysql':
+            self._afficher_types_colonnes()
+        self.stdout.write('')
 
         invalides = self._scanner(options['exemples'])
         total = sum(len(v) for v in invalides.values())
@@ -124,6 +127,50 @@ class Command(BaseCommand):
                         self.stdout.write(f"    … et {len(lignes) - exemples} autre(s)")
         return resultat
 
+    # ── Types de colonnes (MySQL/MariaDB) ───────────────────────────────────
+
+    def _afficher_types_colonnes(self):
+        """Type réel des colonnes UUID, comparé au format qu'utilise Django."""
+        natif = connection.features.has_native_uuid_field
+        self.stdout.write(
+            f"Moteur : {connection.settings_dict.get('ENGINE')} — Django écrit les UUID "
+            f"{'au format natif à tirets (36 car.)' if natif else 'en hexadécimal char(32)'}"
+        )
+        types = {}
+        with connection.cursor() as cursor:
+            for model in apps.get_models():
+                if model._meta.proxy or not model._meta.managed:
+                    continue
+                for field, column in _colonnes_uuid(model):
+                    types.setdefault(self._type_colonne(cursor, model._meta.db_table, column), []).append(
+                        f"{model._meta.db_table}.{column}")
+        for type_col, colonnes in sorted(types.items()):
+            incoherent = (type_col == 'uuid') != natif
+            ligne = f"  Colonnes UUID en {type_col} : {len(colonnes)}"
+            if incoherent:
+                self.stdout.write(self.style.ERROR(ligne + "  ← incohérent avec le format utilisé par Django"))
+                for c in colonnes:
+                    self.stdout.write(f"      {c}")
+            else:
+                self.stdout.write(self.style.SUCCESS(ligne + "  ✓"))
+
+    def _type_colonne(self, cursor, table, column):
+        cursor.execute(
+            "SELECT COLUMN_TYPE FROM information_schema.COLUMNS "
+            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s AND COLUMN_NAME = %s",
+            [table, column],
+        )
+        row = cursor.fetchone()
+        return _texte(row[0]).lower() if row else '?'
+
+    def _valeur_pour_colonne(self, cursor, table, column, valeur):
+        """Format attendu par la colonne réelle, indépendamment du mode de Django."""
+        if connection.vendor == 'mysql':
+            return str(valeur) if self._type_colonne(cursor, table, column) == 'uuid' else valeur.hex
+        if connection.vendor == 'postgresql':
+            return valeur
+        return valeur.hex
+
     # ── Correction ──────────────────────────────────────────────────────────
 
     def _corriger(self, invalides):
@@ -145,12 +192,15 @@ class Command(BaseCommand):
                     for _, ancien in lignes:
                         nouveau = _uuid_repare(ancien, existants)
                         existants.add(nouveau.hex)
-                        valeur_db = field.get_db_prep_value(nouveau, connection)
+                        valeur_db = self._valeur_pour_colonne(cursor, table, field.column, nouveau)
                         cursor.execute(
                             f"UPDATE {qn(table)} SET {qn(field.column)} = %s WHERE {qn(field.column)} = %s",
                             [valeur_db, ancien],
                         )
-                        self.stdout.write(f"  {model._meta.label} : {ancien!r} → {nouveau}")
+                        if not cursor.rowcount:
+                            self.stdout.write(self.style.ERROR(f"  {model._meta.label} : {ancien!r} — aucune ligne modifiée"))
+                            continue
+                        self.stdout.write(f"  {model._meta.label} : {ancien!r} → {valeur_db!r}")
                         for rel in model._meta.related_objects:
                             fk = rel.field
                             if not fk.concrete or fk.target_field != field:

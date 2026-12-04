@@ -105,9 +105,16 @@ WSGI_APPLICATION = "LivreurPro.wsgi.application"
 # https://docs.djangoproject.com/en/5.1/ref/settings/#databases
 
 
+DB_ENGINE = os.environ.get('DB_ENGINE')
+if DB_ENGINE == 'django.db.backends.mysql':
+    # Tables créées sous Django 4.2 : UUID en char(32). Ce backend empêche
+    # Django 5.x d'utiliser le type UUID natif de MariaDB (UUID tronqués).
+    # Voir LivreurPro/db/mysql/base.py.
+    DB_ENGINE = 'LivreurPro.db.mysql'
+
 DATABASES = {
     'default': {
-        'ENGINE':   os.environ.get('DB_ENGINE'),
+        'ENGINE':   DB_ENGINE,
         'NAME':     os.environ.get('DB_NAME'),
         'USER':     os.environ.get('DB_USER'),
         'PASSWORD': os.environ.get('DB_PASSWORD'),

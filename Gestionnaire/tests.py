@@ -1,11 +1,12 @@
+import uuid
 from datetime import date, timedelta
 from decimal import Decimal
 from io import StringIO
 from unittest import skipIf
 
 from django.core.management import call_command
-from django.db import connection
-from django.test import TestCase
+from django.db import connection, models
+from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 from django.utils import timezone
 
@@ -295,3 +296,30 @@ class DiagnosticUUIDTests(TestCase):
         self.assertEqual(repare.client_nom, 'OOA')
         # La clé étrangère suit la nouvelle clé primaire
         self.assertEqual(DCL.objects.select_related('client_invite').get(ref=demande.ref).client_invite.nom, 'Koné')
+
+
+class MariaDBUUIDBackendTests(SimpleTestCase):
+    """Production (MariaDB 10.7+, tables créées sous Django 4.2 en char(32))."""
+
+    def _wrapper(self, module):
+        from importlib import import_module
+        wrapper = import_module(f'{module}.base').DatabaseWrapper(
+            {**connection.settings_dict, 'ENGINE': module}, alias='mariadb_test')
+        # Simule un serveur MariaDB 11 sans s'y connecter
+        wrapper.__dict__['mysql_is_mariadb'] = True
+        wrapper.__dict__['mysql_version'] = (11, 4, 0)
+        return wrapper
+
+    def test_django_standard_ecrit_des_uuid_de_36_caracteres(self):
+        wrapper = self._wrapper('django.db.backends.mysql')
+        valeur = uuid.uuid4()
+        self.assertTrue(wrapper.features.has_native_uuid_field)
+        self.assertEqual(len(str(models.UUIDField().get_db_prep_value(valeur, wrapper))), 36)  # → tronqué en char(32)
+
+    def test_backend_du_projet_garde_le_char32(self):
+        wrapper = self._wrapper('LivreurPro.db.mysql')
+        valeur = uuid.uuid4()
+        self.assertFalse(wrapper.features.has_native_uuid_field)
+        self.assertEqual(wrapper.data_types['UUIDField'], 'char(32)')
+        self.assertEqual(models.UUIDField().get_db_prep_value(valeur, wrapper), valeur.hex)
+        self.assertEqual(wrapper.vendor, 'mysql')
