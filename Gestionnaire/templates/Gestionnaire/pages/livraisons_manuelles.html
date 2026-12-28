@@ -115,18 +115,38 @@ body { background: var(--bg); }
 .montant-cell { font-weight: 700; color: #065f46; white-space: nowrap; }
 .badge-facturee { display: inline-flex; align-items: center; gap: .3rem; padding: .3rem .7rem; border-radius: 20px; font-size: .72rem; font-weight: 700; background: #d1fae5; color: #065f46; white-space: nowrap; }
 .badge-non-facturee { display: inline-flex; align-items: center; gap: .3rem; padding: .3rem .7rem; border-radius: 20px; font-size: .72rem; font-weight: 700; background: #fef3c7; color: #92400e; white-space: nowrap; }
-.actions-cell { display: flex; gap: .35rem; white-space: nowrap; }
-.btn-icon {
+/* ── Menu d'actions « ⋯ » ─────────────────────────────── */
+.livraisons-table th:last-child, .actions-col { width: 1%; text-align: center; }
+.btn-kebab {
     display: inline-flex; align-items: center; justify-content: center;
-    width: 32px; height: 32px; border-radius: 8px; border: 1.5px solid var(--border);
-    background: #fff; color: var(--text-2); cursor: pointer; text-decoration: none; transition: var(--transition);
+    width: 34px; height: 34px; border-radius: 9px; border: 1.5px solid var(--border);
+    background: #fff; color: var(--text-2); font-size: 1.1rem; cursor: pointer; transition: var(--transition);
 }
-.btn-icon:hover { border-color: var(--navy); color: var(--navy); background: var(--navy-light); }
-.btn-icon.danger:hover { border-color: #ef4444; color: #ef4444; background: #fee2e2; }
-.btn-icon.facture { border-color: var(--orange); color: var(--orange); }
-.btn-icon.facture:hover { background: #fff3e0; }
-.btn-icon.valider { border-color: #10b981; color: #059669; }
-.btn-icon.valider:hover { background: #d1fae5; border-color: #059669; color: #065f46; }
+.btn-kebab:hover, .btn-kebab.show { border-color: var(--navy); color: var(--navy); background: var(--navy-light); }
+.btn-kebab:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
+.livraisons-table tbody tr:has(.btn-kebab.show) { background: #f5f7ff; }
+.act-menu {
+    min-width: 250px; padding: .35rem; border: 1px solid var(--border); border-radius: 12px;
+    box-shadow: 0 12px 32px rgba(15, 23, 42, .14); font-size: .86rem;
+}
+.act-menu form { margin: 0; }
+.act-menu-head { display: flex; flex-direction: column; gap: .1rem; padding: .45rem .7rem .55rem; margin-bottom: .25rem; border-bottom: 1px solid var(--border); }
+.act-menu-num { font: 700 .78rem/1.3 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: #92400e; display: inline-flex; align-items: center; gap: .35rem; }
+.act-menu-num.ok { color: #065f46; }
+.act-menu-sub { font-size: .72rem; color: var(--text-3); }
+.act-menu .dropdown-item {
+    display: flex; align-items: center; gap: .6rem; width: 100%;
+    padding: .55rem .7rem; border-radius: 8px; color: var(--text-1); font-weight: 500;
+}
+.act-menu .dropdown-item i { font-size: 1rem; color: var(--text-3); width: 1.1rem; text-align: center; }
+.act-menu .dropdown-item:hover, .act-menu .dropdown-item:focus { background: var(--navy-light); color: var(--navy); }
+.act-menu .dropdown-item:hover i, .act-menu .dropdown-item:focus i { color: var(--navy); }
+.act-menu .dropdown-item.act-ok, .act-menu .dropdown-item.act-ok i { color: #047857; }
+.act-menu .dropdown-item.act-ok:hover { background: #ecfdf5; }
+.act-menu .dropdown-item.act-danger, .act-menu .dropdown-item.act-danger i { color: #dc2626; }
+.act-menu .dropdown-item.act-danger:hover { background: #fef2f2; }
+.act-menu .dropdown-divider { margin: .3rem .2rem; border-color: var(--border); }
+.act-menu-lock { padding: .45rem .7rem .5rem; font-size: .76rem; color: var(--text-3); display: flex; align-items: center; gap: .45rem; }
 
 .empty-state { text-align: center; padding: 3.5rem 1.5rem; }
 .empty-state i { font-size: 2.5rem; color: var(--text-3); margin-bottom: .75rem; display: block; }
@@ -259,33 +279,60 @@ body { background: var(--bg); }
                         <span class="badge-non-facturee" title="Proforma — modifiable jusqu'à validation"><i class="bi bi-file-earmark-text"></i> Proforma{% if l.numero_proforma %} {{ l.numero_proforma }}{% endif %}</span>
                         {% endif %}
                     </td>
-                    <td>
-                        <div class="actions-cell">
-                            <a href="{% url 'Gestionnaire:facture_livraison_manuelle_pdf' l.pk %}" target="_blank"
-                               class="btn-icon facture" title="{% if l.numero_facture %}Imprimer la facture définitive{% else %}Imprimer la proforma{% endif %}"
-                               {% if l.numero_facture %}data-print-facture="{{ l.numero_facture }}"{% endif %}>
-                                <i class="bi bi-receipt"></i>
-                            </a>
-                            {% if not l.numero_facture %}
-                            <form method="post" action="{% url 'Gestionnaire:valider_facture_livraison_manuelle' l.pk %}" style="display:inline;"
-                                  onsubmit="return confirm('Valider cette proforma ?\n\nElle deviendra une facture définitive numérotée : la livraison ne pourra plus être modifiée ni supprimée.');">
-                                {% csrf_token %}
-                                <button type="submit" class="btn-icon valider" title="Valider → facture définitive">
-                                    <i class="bi bi-patch-check"></i>
-                                </button>
-                            </form>
-                            <button type="button" class="btn-icon" title="Modifier"
-                                    onclick="openEditModal('{{ l.pk }}', '{{ l.date_livraison|date:'Y-m-d' }}', '{{ l.client_nom|escapejs }}', '{{ l.client_telephone|default:''|escapejs }}', '{{ l.nature_colis|escapejs }}', '{{ l.lieu_depart|escapejs }}', '{{ l.lieu_arrivee|escapejs }}', '{{ l.observations|default:''|escapejs }}', '{{ l.montant|unlocalize }}')">
-                                <i class="bi bi-pencil"></i>
+                    <td class="actions-col">
+                        <div class="dropdown act-dropdown">
+                            <button type="button" class="btn-kebab" data-bs-toggle="dropdown" aria-expanded="false"
+                                    title="Actions" aria-label="Actions — {{ l.client_nom }} du {{ l.date_livraison|date:'d/m/Y' }}">
+                                <i class="bi bi-three-dots"></i>
                             </button>
-                            <form method="post" action="{% url 'Gestionnaire:supprimer_livraison_manuelle' l.pk %}" style="display:inline;"
-                                  onsubmit="return confirm('Supprimer cette livraison du registre ?');">
-                                {% csrf_token %}
-                                <button type="submit" class="btn-icon danger" title="Supprimer">
-                                    <i class="bi bi-trash"></i>
-                                </button>
-                            </form>
-                            {% endif %}
+                            <ul class="dropdown-menu dropdown-menu-end act-menu">
+                                <li class="act-menu-head">
+                                    {% if l.numero_facture %}
+                                    <span class="act-menu-num ok"><i class="bi bi-patch-check-fill"></i> {{ l.numero_facture }}</span>
+                                    <span class="act-menu-sub">Facture définitive</span>
+                                    {% else %}
+                                    <span class="act-menu-num"><i class="bi bi-file-earmark-text"></i> {{ l.numero_proforma|default:"Proforma" }}</span>
+                                    <span class="act-menu-sub">Proforma — modifiable</span>
+                                    {% endif %}
+                                </li>
+                                <li>
+                                    <a class="dropdown-item" href="{% url 'Gestionnaire:facture_livraison_manuelle_pdf' l.pk %}" target="_blank"
+                                       {% if l.numero_facture %}data-print-facture="{{ l.numero_facture }}"{% endif %}>
+                                        <i class="bi bi-printer"></i>
+                                        {% if l.numero_facture %}Imprimer la facture{% else %}Imprimer la proforma{% endif %}
+                                    </a>
+                                </li>
+                                {% if not l.numero_facture %}
+                                <li>
+                                    <form method="post" action="{% url 'Gestionnaire:valider_facture_livraison_manuelle' l.pk %}"
+                                          onsubmit="return confirm('Valider cette proforma ?\n\nElle deviendra une facture définitive numérotée : la livraison ne pourra plus être modifiée ni supprimée.');">
+                                        {% csrf_token %}
+                                        <button type="submit" class="dropdown-item act-ok">
+                                            <i class="bi bi-patch-check"></i> Valider → facture définitive
+                                        </button>
+                                    </form>
+                                </li>
+                                <li>
+                                    <button type="button" class="dropdown-item"
+                                            onclick="openEditModal('{{ l.pk }}', '{{ l.date_livraison|date:'Y-m-d' }}', '{{ l.client_nom|escapejs }}', '{{ l.client_telephone|default:''|escapejs }}', '{{ l.nature_colis|escapejs }}', '{{ l.lieu_depart|escapejs }}', '{{ l.lieu_arrivee|escapejs }}', '{{ l.observations|default:''|escapejs }}', '{{ l.montant|unlocalize }}')">
+                                        <i class="bi bi-pencil"></i> Modifier
+                                    </button>
+                                </li>
+                                <li><hr class="dropdown-divider"></li>
+                                <li>
+                                    <form method="post" action="{% url 'Gestionnaire:supprimer_livraison_manuelle' l.pk %}"
+                                          onsubmit="return confirm('Supprimer cette livraison du registre ?');">
+                                        {% csrf_token %}
+                                        <button type="submit" class="dropdown-item act-danger">
+                                            <i class="bi bi-trash"></i> Supprimer
+                                        </button>
+                                    </form>
+                                </li>
+                                {% else %}
+                                <li><hr class="dropdown-divider"></li>
+                                <li class="act-menu-lock"><i class="bi bi-lock"></i> Validée : ni modifiable, ni supprimable</li>
+                                {% endif %}
+                            </ul>
                         </div>
                     </td>
                 </tr>
@@ -446,6 +493,14 @@ body { background: var(--bg); }
 
 {% block extra_js %}
 <script>
+// Menus « ⋯ » : positionnés en fixed pour ne pas être coupés par le cadre du
+// tableau (overflow) ni par le défilement horizontal sur mobile.
+document.querySelectorAll('.act-dropdown [data-bs-toggle="dropdown"]').forEach(function (el) {
+    bootstrap.Dropdown.getOrCreateInstance(el, {
+        popperConfig: function (cfg) { return Object.assign({}, cfg, { strategy: 'fixed' }); }
+    });
+});
+
 function setFacture(val) {
     document.getElementById('factureInput').value = val;
     document.getElementById('filterForm').submit();

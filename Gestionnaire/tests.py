@@ -114,6 +114,19 @@ class FacturationProformaTests(TestCase):
         self.assertContains(response, 'Proforma')
         self.assertContains(response, "'25000.00'")
         self.assertNotContains(response, 'data-print-facture=')  # proforma : pas d'animation
+        # Menu « ⋯ » : toutes les actions d'une proforma
+        self.assertContains(response, 'class="btn-kebab" data-bs-toggle="dropdown"', count=1)
+        for action in ('Imprimer la proforma', 'Valider → facture définitive', 'Modifier', 'Supprimer'):
+            self.assertContains(response, action)
+
+        # Une fois validée : impression seulement
+        livraison = LivraisonManuelle.objects.get()
+        self.client.post(self._url('valider_facture_livraison_manuelle', livraison))
+        livraison.refresh_from_db()
+        response = self.client.get(reverse('Gestionnaire:livraisons_manuelles_liste'))
+        self.assertContains(response, f'data-print-facture="{livraison.numero_facture}"')
+        self.assertContains(response, 'Validée : ni modifiable, ni supprimable')
+        self.assertNotContains(response, 'Valider → facture définitive')
 
     def test_dashboard_file_a_traiter(self):
         attente = DCL.objects.create(
